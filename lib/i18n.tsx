@@ -1085,6 +1085,10 @@ const zhCN: Record<string, string> = {
     '系统 Agent 正在整理所选会话，你可以继续处理其他工作。',
   'Report content': '报告内容',
   'Export Markdown': '导出 Markdown',
+  'File preview': '文件预览',
+  'File preview unavailable': '暂时无法预览此文件',
+  'Preview is unavailable for this file type. Download the original file.':
+    '此文件类型暂不支持预览，请下载原文件。',
   'Save report': '保存报告',
   'Saving…': '正在保存…',
   'Basic preferences for Steer.': 'Steer 的基础偏好设置。',

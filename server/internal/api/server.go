@@ -129,6 +129,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/register", s.register)
 	mux.HandleFunc("POST /api/v1/auth/login", s.login)
 	mux.HandleFunc("POST /api/v1/relay-node-enrollments/claim", s.claimRelayNodeEnrollment)
+	mux.HandleFunc("GET /api/v1/relay-node-enrollments/{token}/install.sh", s.relayNodeInstallScript)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.logout)
 	mux.HandleFunc("GET /api/v1/auth/me", s.me)
 	mux.HandleFunc("GET /api/v1/workspaces", s.listWorkspaces)
@@ -216,6 +217,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/projects/{id}", s.deleteProject)
 	mux.HandleFunc("GET /api/v1/projects/{id}/git-status", s.projectGitStatus)
 	mux.HandleFunc("GET /api/v1/artifacts/{id}/content", s.artifactContent)
+	mux.HandleFunc("GET /api/v1/runs/{id}/files/content", s.runFile)
+	mux.HandleFunc("GET /api/v1/runs/{id}/files/download", s.runFile)
 	mux.HandleFunc("GET /api/v1/artifacts/{id}/download", s.artifactContent)
 	mux.HandleFunc("GET /api/v1/sessions/{id}", s.chatSession)
 	mux.HandleFunc("PATCH /api/v1/sessions/{id}/navigation", s.updateChatSession)
@@ -1366,7 +1369,15 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		next.ServeHTTP(w, r)
-		slog.Info("request", "method", r.Method, "path", r.URL.Path, "duration", time.Since(started))
+		path := r.URL.Path
+		if prefix := "/api/v1/relay-node-enrollments/"; strings.HasPrefix(path, prefix+"steer_enr_") {
+			parts := strings.SplitN(strings.TrimPrefix(path, prefix), "/", 2)
+			path = prefix + "[redacted]"
+			if len(parts) == 2 {
+				path += "/" + parts[1]
+			}
+		}
+		slog.Info("request", "method", r.Method, "path", path, "duration", time.Since(started))
 	})
 }
 func (s *Server) recover(next http.Handler) http.Handler {

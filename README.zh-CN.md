@@ -60,7 +60,7 @@ RELAY_HOST_TOKEN=your-host-token \
 docker compose up -d --build postgres steer-server
 ```
 
-在 Steer 的 **System → Runtimes → Add Runtime** 中生成带有 15 分钟有效期的一次性 enrollment token 的 Relay Node 安装命令。Node 归生成命令的登录用户所有；安装一次后，可以把同一个物理 Runtime 分别连接到该用户拥有的多个 Workspace。各 Workspace 使用独立的逻辑 Binding，Node 并发容量仍由整台机器全局共享。
+在 Steer 的 **System → Runtimes → Add Runtime** 中生成 `curl -fsSL '<一次性安装链接>' | sh` 形式的短命令。链接 15 分钟内有效，脚本自动完成安装和绑定，成功绑定后链接失效。Node 归生成命令的登录用户所有；安装一次后，可以把同一个物理 Runtime 分别连接到该用户拥有的多个 Workspace。各 Workspace 使用独立的逻辑 Binding，Node 并发容量仍由整台机器全局共享。
 
 Node 运行包含 Qoder 适配器的 Relay 版本后，Qoder（`qodercli`）和千问办公（`qoderclicn`）会以 `qoder`、`qwenwork` 两个 Runtime provider 出现。需要以 Node 的系统用户先执行一次 `qodercli login` 或 `qoderclicn login`，并在 Node 配置中设置无头权限策略，例如 `"args": ["--permission-mode", "accept_edits"]`，否则 Qoder 会拒绝写文件和执行命令。
 

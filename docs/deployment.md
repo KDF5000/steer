@@ -263,42 +263,31 @@ Open **System → Runtimes → Add Runtime** in Steer:
 The generated command has this form:
 
 ```bash
-RELAY_NODE_ID='node_generated-by-steer'
-RELAY_MACHINE_NAME_JSON=$(hostname | sed 's/\\/\\\\/g; s/"/\\"/g')
-curl -fsSL https://raw.githubusercontent.com/KDF5000/relay/main/install.sh \
-  | RELAY_NODE_TOKEN='relay_node_v1.generated-for-this-node' sh -s -- \
-    --server https://relay.example.com \
-    --node-id "$RELAY_NODE_ID" \
-    --force \
-    --install-service && \
-  curl -fsS -X POST https://steer.example.com/api/v1/relay-node-enrollments/claim \
-    -H 'Content-Type: application/json' \
-    --data-binary "{\"token\":\"steer_enr_...\",\"nodeId\":\"$RELAY_NODE_ID\",\"name\":\"$RELAY_MACHINE_NAME_JSON\",\"capacity\":2}"
+curl -fsSL 'https://steer.example.com/api/v1/relay-node-enrollments/steer_enr_.../install.sh' | sh
 ```
 
-Steer generates the stable Node ID before installation. The Relay installer
-uses that ID, then the second request claims the same Node in Steer and uses the
-machine hostname only as its display name. `--force` replaces an existing Relay
-Node configuration so that a re-registration cannot silently keep a different
-Node ID; the installer creates a timestamped backup first. The command's
-`RELAY_NODE_TOKEN` is an automatically issued credential for this Node only;
-users do not need to request a token from an administrator or edit the command.
-Relay stores no per-Node secret: it verifies a signed credential using the root
-secret configured on Relay Server. The installer saves the scoped credential
-in the Node's configuration for registration and ongoing heartbeats.
+The link is valid for 15 minutes and requires no browser login on the target
+machine. Steer validates the enrollment before returning the script. Downloading
+it does not consume the token, so a failed download can be retried; the installer
+consumes it when claiming the generated Node. Expired or claimed links return
+HTTP 401. Generate a fresh command by reopening the Add Runtime dialog.
 
-The separate `steer_enr_...` enrollment token expires after 15 minutes, is bound
-to the generated Node ID, and establishes ownership exactly once. It cannot be
-used to claim a different Node. Expiration does not disconnect an installed
-Node, because its Relay credential is persistent.
+Steer stores the selected Relay and Steer API addresses with the enrollment.
+Editing the Relay address clears the displayed command so the next command uses
+the new address. The script obtains a credential scoped to the generated Node,
+downloads the Relay installer completely into a private temporary
+directory, then runs installation and enrollment using the latest Relay release. It discovers the machine name
+and installed Runtime CLIs automatically. No additional claim command or manual
+credential editing is needed. The installer backs up and replaces an existing
+Node configuration, installs the service, and starts it.
 
-Deploy Relay Server v0.5.2 or later, which adds `POST /v1/node-credentials`,
-before updating Steer Server and the workbench. Relay v0.5.1 and earlier do
-not include this endpoint. Steer calls this endpoint using its server-side host token and
-returns a clear error when the Relay version or authentication configuration
-cannot issue scoped credentials. No Relay Node protocol or installer upgrade
-is needed for this credential format. Migration `000025` invalidates pending
-legacy enrollment codes; generate a fresh command after upgrading.
+Installation responses use `Cache-Control: no-store`. Steer request logs redact
+the token in installation paths. Migration `000060` stores installation addresses;
+update Steer Server and the workbench together to use short commands. Relay Server
+requires no change for this feature, and must already support scoped credentials
+(`POST /v1/node-credentials`, Relay v0.5.2 or later). The bundled Node credential
+persists after the enrollment link expires; expiration does not disconnect an
+installed Node. Runtime bindings to Workspaces remain a separate user selection.
 
 Keep the Relay Server root secret stable across restarts and replicas.
 Rotating it invalidates all derived Node credentials (and legacy shared

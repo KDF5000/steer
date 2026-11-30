@@ -364,6 +364,7 @@ export type CodebaseCalibrationStats = {
 };
 
 export type RelayNodeEnrollment = {
+  installPath: string;
   nodeToken: string;
   token: string;
   nodeId: string;
@@ -1103,9 +1104,13 @@ export const steer = {
       `/integrations/${encodeURIComponent(id)}/reconnect`,
       { method: 'POST' },
     ),
-  createRelayNodeEnrollment: () =>
+  createRelayNodeEnrollment: (input: {
+    relayServerUrl: string;
+    steerServerUrl: string;
+  }) =>
     request<RelayNodeEnrollment>('/relay-node-enrollments', {
       method: 'POST',
+      body: JSON.stringify(input),
     }),
   relayNodes: (signal?: AbortSignal) =>
     request<RelayNode[]>('/relay-nodes', { signal }),
@@ -1147,6 +1152,25 @@ export const steer = {
     }>(
       `/runs/${encodeURIComponent(runId)}/workspace?operation=${operation}&path=${encodeURIComponent(path)}`,
     ),
+  readRunFile: (
+    runId: string,
+    path: string,
+    signal?: AbortSignal,
+    sourcePath = '',
+  ) =>
+    request<{
+      path: string;
+      name: string;
+      content: string;
+      encoding: 'utf8' | 'base64';
+      content_type: string;
+      size: number;
+    }>(
+      `/runs/${encodeURIComponent(runId)}/files/content?path=${encodeURIComponent(path)}&sourcePath=${encodeURIComponent(sourcePath)}`,
+      { signal },
+    ),
+  runFileDownloadURL: (runId: string, path: string, sourcePath = '') =>
+    `${baseURL}${chatPath(`/runs/${encodeURIComponent(runId)}/files/download`)}?workspaceId=${encodeURIComponent(selectedWorkspaceId)}&path=${encodeURIComponent(path)}&sourcePath=${encodeURIComponent(sourcePath)}`,
   projectGitStatus: (projectId: string, signal?: AbortSignal) =>
     request<{ git?: WorkspaceGitStatus }>(
       `/projects/${encodeURIComponent(projectId)}/git-status`,

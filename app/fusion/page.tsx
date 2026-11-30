@@ -89,6 +89,11 @@ import {
   withRuntimeToolEvents,
 } from '@/lib/runtime-events';
 import 'highlight.js/styles/github.css';
+import {
+  workspaceLinkPath,
+  resolveDocumentFilePath,
+  workspaceImageSource,
+} from '@/lib/linked-files';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -389,46 +394,18 @@ function readableLinkLabel(href: string, title: string | undefined) {
   }
 }
 
-function workspaceLinkPath(href: string) {
-  if (/^https?:\/\//i.test(href) || href.startsWith('#')) return '';
-  if (href.startsWith('file://')) {
-    try {
-      return decodeURIComponent(new URL(href).pathname);
-    } catch {
-      return '';
-    }
-  }
-  if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('//')) return '';
-  try {
-    return decodeURIComponent(href.split(/[?#]/, 1)[0]);
-  } catch {
-    return href.split(/[?#]/, 1)[0];
-  }
-}
-
 type MarkdownWorkspace = {
   runId?: string;
+  filePath?: string;
   readImage: ((path: string) => Promise<string>) | null;
   onOpenFile?: (path: string) => void;
 };
 const MarkdownWorkspaceContext = createContext<MarkdownWorkspace | null>(null);
 
-function createWorkspaceImageReader(runId: string) {
-  let root: Promise<string> | undefined;
+function createWorkspaceImageReader(runId: string, sourcePath = '') {
   return async (path: string) => {
-    let relativePath = path;
-    if (path.startsWith('/')) {
-      root ??= steer
-        .inspectWorkspace(runId, 'list')
-        .then((result) => result.root)
-        .catch((error: unknown) => {
-          root = undefined;
-          throw error;
-        });
-      relativePath = workspaceRelativePath(path, await root);
-    }
     const image = workspaceImageSource(
-      await steer.inspectWorkspace(runId, 'read', relativePath),
+      await steer.readRunFile(runId, path, undefined, sourcePath),
     );
     if (!image) throw new Error('Image preview unavailable');
     return image;
@@ -439,7 +416,10 @@ function MarkdownImage({ src, alt = '', title }: ComponentProps<'img'>) {
   const { t } = useI18n();
   const workspace = useContext(MarkdownWorkspaceContext);
   const source = typeof src === 'string' ? src : '';
-  const path = workspaceLinkPath(source);
+  const path = resolveDocumentFilePath(
+    workspaceLinkPath(source),
+    workspace?.filePath,
+  );
   const readImage = workspace?.readImage;
   const key = `${workspace?.runId || ''}:${path}`;
   const [result, setResult] = useState({ key: '', source: '', error: '' });
@@ -524,24 +504,35 @@ const Markdown = memo(function Markdown({
   children,
   onOpenWorkspaceFile,
   workspaceRunId,
+  workspaceFilePath,
 }: {
   children: string;
-  onOpenWorkspaceFile?: (path: string, runId?: string) => void;
+  onOpenWorkspaceFile?: (
+    path: string,
+    runId?: string,
+    sourcePath?: string,
+  ) => void;
   workspaceRunId?: string;
+  workspaceFilePath?: string;
 }) {
   const readImage = useMemo(
-    () => (workspaceRunId ? createWorkspaceImageReader(workspaceRunId) : null),
-    [workspaceRunId],
+    () =>
+      workspaceRunId
+        ? createWorkspaceImageReader(workspaceRunId, workspaceFilePath)
+        : null,
+    [workspaceRunId, workspaceFilePath],
   );
   const workspace = useMemo(
     () => ({
       runId: workspaceRunId,
+      filePath: workspaceFilePath,
       readImage,
       onOpenFile: onOpenWorkspaceFile
-        ? (path: string) => onOpenWorkspaceFile(path, workspaceRunId)
+        ? (path: string) =>
+            onOpenWorkspaceFile(path, workspaceRunId, workspaceFilePath)
         : undefined,
     }),
-    [workspaceRunId, readImage, onOpenWorkspaceFile],
+    [workspaceRunId, workspaceFilePath, readImage, onOpenWorkspaceFile],
   );
   return (
     <MarkdownWorkspaceContext.Provider value={workspace}>
@@ -564,19 +555,34 @@ const Markdown = memo(function Markdown({
                 text === href ||
                 /^https?:\/\//i.test(text) ||
                 text.startsWith('file://');
-              const filePath = workspaceLinkPath(href);
+              const filePath = resolveDocumentFilePath(
+                workspaceLinkPath(href),
+                workspaceFilePath,
+              );
               const external = /^https?:\/\//i.test(href);
               return (
                 <a
-                  href={href}
-                  title={href}
+                  href={
+                    filePath && workspaceRunId
+                      ? steer.runFileDownloadURL(
+                          workspaceRunId,
+                          filePath,
+                          workspaceFilePath,
+                        )
+                      : href
+                  }
+                  title={filePath || title || href}
                   target={external ? '_blank' : undefined}
                   rel={external ? 'noreferrer noopener' : undefined}
                   onClick={
                     filePath && onOpenWorkspaceFile
                       ? (event) => {
                           event.preventDefault();
-                          onOpenWorkspaceFile(filePath, workspaceRunId);
+                          onOpenWorkspaceFile(
+                            filePath,
+                            workspaceRunId,
+                            workspaceFilePath,
+                          );
                         }
                       : undefined
                   }
@@ -1124,7 +1130,9 @@ export default function Fusion() {
   const [runtimeClaiming, setRuntimeClaiming] = useState(false);
   const [runtimeDiscoveryError, setRuntimeDiscoveryError] = useState('');
   const [relayEnrollmentToken, setRelayEnrollmentToken] = useState('');
-  const [relayEnrollmentNodeToken, setRelayEnrollmentNodeToken] = useState('');
+  const relayEnrollmentRequest = useRef(0);
+  const [relayEnrollmentInstallURL, setRelayEnrollmentInstallURL] =
+    useState('');
   const [relayEnrollmentNodeID, setRelayEnrollmentNodeID] = useState('');
   const [deletingRelayNode, setDeletingRelayNode] = useState<RelayNode | null>(
     null,
@@ -3002,9 +3010,10 @@ export default function Fusion() {
   };
 
   const openRuntimeDialog = () => {
+    relayEnrollmentRequest.current++;
     setRuntimeDialog(true);
     setRelayEnrollmentToken('');
-    setRelayEnrollmentNodeToken('');
+    setRelayEnrollmentInstallURL('');
     setRelayEnrollmentNodeID('');
     void discoverRuntimes();
   };
@@ -3046,14 +3055,34 @@ export default function Fusion() {
   };
 
   const createRelayEnrollment = async () => {
+    const requestID = ++relayEnrollmentRequest.current;
+    const requestedWorkspace = steer.workspace();
     setRuntimeDiscoveryError('');
     try {
-      const enrollment = await steer.createRelayNodeEnrollment();
+      const apiURL = new URL(steerAPIBaseURL, window.location.origin);
+      const enrollment = await steer.createRelayNodeEnrollment({
+        relayServerUrl: relayPublicURL,
+        steerServerUrl: apiURL.href.replace(/\/$/, ''),
+      });
+      if (
+        !mounted.current ||
+        steer.workspace() !== requestedWorkspace ||
+        requestID !== relayEnrollmentRequest.current
+      )
+        return;
       setSelectedRuntimeIDs([]);
       setRelayEnrollmentToken(enrollment.token);
-      setRelayEnrollmentNodeToken(enrollment.nodeToken);
+      setRelayEnrollmentInstallURL(
+        `${apiURL.href.replace(/\/$/, '')}${enrollment.installPath}`,
+      );
       setRelayEnrollmentNodeID(enrollment.nodeId);
     } catch (error) {
+      if (
+        !mounted.current ||
+        steer.workspace() !== requestedWorkspace ||
+        requestID !== relayEnrollmentRequest.current
+      )
+        return;
       setRuntimeDiscoveryError(
         error instanceof Error
           ? error.message
@@ -3081,7 +3110,7 @@ export default function Fusion() {
       );
       if (relayEnrollmentNodeID === deletingRelayNode.id) {
         setRelayEnrollmentToken('');
-        setRelayEnrollmentNodeToken('');
+        setRelayEnrollmentInstallURL('');
         setRelayEnrollmentNodeID('');
       }
       setDeletingRelayNode(null);
@@ -4421,11 +4450,21 @@ export default function Fusion() {
         discovering={runtimeDiscoveryLoading}
         claiming={runtimeClaiming}
         enrollmentToken={relayEnrollmentToken}
-        enrollmentNodeToken={relayEnrollmentNodeToken}
+        enrollmentInstallURL={relayEnrollmentInstallURL}
         enrollmentNodeID={relayEnrollmentNodeID}
-        steerAPIURL={steerAPIBaseURL}
-        onOpen={setRuntimeDialog}
-        onURL={setRelayPublicURL}
+        onOpen={(open) => {
+          if (!open) relayEnrollmentRequest.current++;
+          setRuntimeDialog(open);
+        }}
+        onURL={(value) => {
+          if (value !== relayPublicURL) {
+            relayEnrollmentRequest.current++;
+            setRelayPublicURL(value);
+            setRelayEnrollmentToken('');
+            setRelayEnrollmentInstallURL('');
+            setRelayEnrollmentNodeID('');
+          }
+        }}
         onRefresh={() => void discoverRuntimes()}
         onSelect={setSelectedRuntimeIDs}
         onClaim={() => void claimSelectedRuntimes()}
@@ -4709,6 +4748,11 @@ function ChatView({
     'home',
   );
   const [reviewRunID, setReviewRunID] = useState('');
+  const [linkedFile, setLinkedFile] = useState<{
+    runId: string;
+    path: string;
+    sourcePath?: string;
+  } | null>(null);
   const [workspaceTabs, setWorkspaceTabs] = useState<
     Array<{
       id: string;
@@ -4927,8 +4971,9 @@ function ChatView({
   // Keep this callback stable while typing so memoized Markdown replies do not
   // reparse and highlight the entire conversation for every input event.
   const openWorkspaceFile = useCallback(
-    (path: string, runId?: string) => {
-      openWorkspaceTab('files', runId || '', path);
+    (path: string, runId?: string, sourcePath?: string) => {
+      if (runId) setLinkedFile({ runId, path, sourcePath });
+      else openWorkspaceTab('files', '', path);
     },
     [openWorkspaceTab],
   );
@@ -6158,7 +6203,144 @@ function ChatView({
           onPointerDown={startReviewResize}
         />
       </Sidebar>
+      {linkedFile && (
+        <LinkedFilePreview
+          key={`${linkedFile.runId}:${linkedFile.path}:${linkedFile.sourcePath || ''}`}
+          runId={linkedFile.runId}
+          path={linkedFile.path}
+          sourcePath={linkedFile.sourcePath}
+          onClose={() => setLinkedFile(null)}
+          onOpenFile={(path, sourcePath) =>
+            setLinkedFile({ runId: linkedFile.runId, path, sourcePath })
+          }
+        />
+      )}
     </SidebarProvider>
+  );
+}
+
+function LinkedFilePreview({
+  runId,
+  path,
+  sourcePath,
+  onClose,
+  onOpenFile,
+}: {
+  runId: string;
+  path: string;
+  sourcePath?: string;
+  onClose: () => void;
+  onOpenFile: (path: string, sourcePath?: string) => void;
+}) {
+  const { t } = useI18n();
+  const [file, setFile] = useState<Awaited<
+    ReturnType<typeof steer.readRunFile>
+  > | null>(null);
+  const [error, setError] = useState('');
+  const [pdfURL, setPdfURL] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    let objectURL = '';
+    void steer
+      .readRunFile(runId, path, controller.signal, sourcePath)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        if (
+          result.content_type === 'application/pdf' &&
+          result.encoding === 'base64'
+        ) {
+          const binary = atob(result.content);
+          const bytes = new Uint8Array(binary.length);
+          for (let index = 0; index < binary.length; index++)
+            bytes[index] = binary.charCodeAt(index);
+          objectURL = URL.createObjectURL(
+            new Blob([bytes], { type: 'application/pdf' }),
+          );
+          setPdfURL(objectURL);
+        }
+        setFile(result);
+      })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted)
+          setError(
+            err instanceof Error ? err.message : 'File preview unavailable',
+          );
+      });
+    return () => {
+      controller.abort();
+      if (objectURL) URL.revokeObjectURL(objectURL);
+    };
+  }, [runId, path, sourcePath]);
+  const name = path.split('/').at(-1) || t('File');
+  const image = file ? workspaceImageSource(file) : '';
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent className="ws-linked-file-dialog">
+        <DialogTitle>{name}</DialogTitle>
+        <DialogDescription className="ws-linked-file-path">
+          {path}
+        </DialogDescription>
+        <div className="ws-linked-file-actions">
+          <a
+            href={steer.runFileDownloadURL(runId, path, sourcePath)}
+            download={name}
+          >
+            <Download aria-hidden="true" />
+            {t('Download')}
+          </a>
+          {file && (
+            <span>
+              {file.size < 1048576
+                ? `${(file.size / 1024).toFixed(1)} KB`
+                : `${(file.size / 1048576).toFixed(1)} MB`}
+            </span>
+          )}
+        </div>
+        <section className="ws-linked-file-body" aria-label={t('File preview')}>
+          {error ? (
+            <p className="ws-form-error" role="alert">
+              {error}
+            </p>
+          ) : !file ? (
+            <output>{t('Loading…')}</output>
+          ) : image ? (
+            // oxlint-disable-next-line next/no-img-element -- authenticated remote file content, including SVG in image context.
+            <img
+              src={image}
+              alt={name}
+              onError={() => setError(t('File preview unavailable'))}
+            />
+          ) : pdfURL ? (
+            // Native PDF viewers require an unsandboxed PDF document. This Blob
+            // always has application/pdf MIME; HTML is rendered as text above.
+            <iframe src={pdfURL} title={name} referrerPolicy="no-referrer" />
+          ) : file.encoding === 'utf8' ? (
+            name.toLowerCase().endsWith('.md') ? (
+              <Markdown
+                workspaceRunId={runId}
+                workspaceFilePath={path}
+                onOpenWorkspaceFile={(nextPath) => onOpenFile(nextPath, path)}
+              >
+                {file.content}
+              </Markdown>
+            ) : (
+              <HighlightedFile path={path} content={file.content} />
+            )
+          ) : (
+            <p className="ws-review-empty">
+              {t(
+                'Preview is unavailable for this file type. Download the original file.',
+              )}
+            </p>
+          )}
+        </section>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -6480,16 +6662,6 @@ function WorkspaceFiles({
   );
 }
 type WorkspaceEntry = { name: string; directory: boolean; size: number };
-function workspaceImageSource(result: {
-  content: string;
-  encoding?: string;
-  content_type?: string;
-}) {
-  return result.encoding === 'base64' &&
-    /^image\/(png|jpeg|gif|webp)$/.test(result.content_type || '')
-    ? `data:${result.content_type};base64,${result.content}`
-    : '';
-}
 
 function WorkspaceImagePreview({
   source,
@@ -8484,6 +8656,7 @@ function SystemSettingsView({
                       return (
                         <label
                           key={rt.runtimeId}
+                          aria-label={rt.label}
                           style={{
                             display: 'flex',
                             flexDirection: 'row',
@@ -9387,9 +9560,8 @@ function RuntimeDialog({
   discovering,
   claiming,
   enrollmentToken,
-  enrollmentNodeToken,
+  enrollmentInstallURL,
   enrollmentNodeID,
-  steerAPIURL,
   onOpen,
   onURL,
   onRefresh,
@@ -9408,9 +9580,8 @@ function RuntimeDialog({
   discovering: boolean;
   claiming: boolean;
   enrollmentToken: string;
-  enrollmentNodeToken: string;
+  enrollmentInstallURL: string;
   enrollmentNodeID: string;
-  steerAPIURL: string;
   onOpen: (open: boolean) => void;
   onURL: (value: string) => void;
   onRefresh: () => void;
@@ -9430,17 +9601,9 @@ function RuntimeDialog({
   const refreshRef = useRef(onRefresh);
   const discoveringRef = useRef(discovering);
   const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
-  const publicSteerAPIURL = (
-    steerAPIURL.startsWith('http')
-      ? steerAPIURL
-      : typeof window !== 'undefined'
-        ? new URL(steerAPIURL, window.location.origin).toString()
-        : steerAPIURL
-  ).replace(/\/$/, '');
-  const command =
-    enrollmentToken && enrollmentNodeID && enrollmentNodeToken
-      ? `RELAY_NODE_ID=${shellQuote(enrollmentNodeID)}\nRELAY_MACHINE_NAME_JSON=$(hostname | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g')\ncurl -fsSL https://raw.githubusercontent.com/KDF5000/relay/main/install.sh | RELAY_NODE_TOKEN=${shellQuote(enrollmentNodeToken)} sh -s -- --server ${shellQuote(publicURL || 'https://relay.example.com')} --node-id "$RELAY_NODE_ID" --force --install-service && \\\n  curl -fsS -X POST ${shellQuote(`${publicSteerAPIURL}/relay-node-enrollments/claim`)} -H 'Content-Type: application/json' --data-binary "{\\"token\\":\\"${enrollmentToken}\\",\\"nodeId\\":\\"$RELAY_NODE_ID\\",\\"name\\":\\"$RELAY_MACHINE_NAME_JSON\\",\\"capacity\\":2}"`
-      : '';
+  const command = enrollmentInstallURL
+    ? `curl -fsSL ${shellQuote(enrollmentInstallURL)} | sh`
+    : '';
   const installedNode = enrollmentNodeID
     ? nodes.find((node) => node.id === enrollmentNodeID)
     : undefined;
@@ -9672,7 +9835,7 @@ function RuntimeDialog({
                     <pre>
                       <code>
                         {command ||
-                          'curl -fsSL https://raw.githubusercontent.com/KDF5000/relay/main/install.sh | …'}
+                          'curl -fsSL https://steer.example.com/…/install.sh | sh'}
                       </code>
                     </pre>
                     <button

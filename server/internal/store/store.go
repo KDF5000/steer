@@ -491,6 +491,23 @@ func (s *Store) DeleteSession(ctx context.Context, wid, id string) (Session, err
 	return deleted, nil
 }
 
+func (s *Store) AgentReplyContentsForRun(ctx context.Context, wid, runID string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT content FROM messages WHERE workspace_id=$1 AND relay_run_id=$2 AND role='agent'`, wid, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	contents := []string{}
+	for rows.Next() {
+		var content string
+		if err := rows.Scan(&content); err != nil {
+			return nil, err
+		}
+		contents = append(contents, content)
+	}
+	return contents, rows.Err()
+}
+
 func (s *Store) Messages(ctx context.Context, wid, sessionID string) ([]Message, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id,workspace_id,session_id,role,content,status,relay_run_id,error,created_at,updated_at,context FROM messages WHERE workspace_id=$1 AND session_id=$2 ORDER BY created_at, CASE role WHEN 'user' THEN 0 ELSE 1 END, id`, wid, sessionID)
 	if err != nil {

@@ -245,6 +245,32 @@ func (s *Server) createRelayNodeEnrollment(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "API keys cannot install Relay Nodes."})
 		return
 	}
+	var options store.RelayNodeInstallOptions
+	if r.ContentLength != 0 {
+		if err := decodeJSON(r, &options); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	if options.RelayServerURL == "" {
+		options.RelayServerURL = s.relayPublicURL
+	}
+	if options.SteerServerURL == "" {
+		scheme := "http"
+		if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+			scheme = "https"
+		}
+		options.SteerServerURL = scheme + "://" + r.Host + "/api/v1"
+	}
+	var err error
+	options.RelayServerURL, err = installBaseURL(options.RelayServerURL)
+	if err == nil {
+		options.SteerServerURL, err = installBaseURL(options.SteerServerURL)
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	random := make([]byte, 32)
 	if _, err := rand.Read(random); err != nil {
 		writeError(w, err)
@@ -258,11 +284,11 @@ func (s *Server) createRelayNodeEnrollment(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	expiresAt := time.Now().Add(15 * time.Minute)
-	if _, err := s.store.CreateRelayNodeEnrollment(r.Context(), userFromContext(r.Context()).ID, tokenHash(rawToken), nodeID, expiresAt); err != nil {
+	if _, err := s.store.CreateRelayNodeEnrollment(r.Context(), userFromContext(r.Context()).ID, tokenHash(rawToken), nodeID, expiresAt, options); err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"token": rawToken, "nodeId": nodeID, "nodeToken": nodeToken, "expiresAt": expiresAt})
+	writeJSON(w, http.StatusCreated, map[string]any{"token": rawToken, "nodeId": nodeID, "nodeToken": nodeToken, "expiresAt": expiresAt, "installPath": "/relay-node-enrollments/" + rawToken + "/install.sh"})
 }
 
 func (s *Server) claimRelayNodeEnrollment(w http.ResponseWriter, r *http.Request) {
@@ -515,6 +541,10 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isRelayInstallRequest(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/codebase/webhooks/") {
 			workspace := strings.TrimPrefix(r.URL.Path, "/api/v1/codebase/webhooks/")
 			if workspace != "" && !strings.Contains(workspace, "/") {

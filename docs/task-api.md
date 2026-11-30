@@ -546,7 +546,7 @@ ZIP 的可执行权限会保留；旧包中以 shebang 开头的文本脚本也�
 
 联合开发使用仓库根目录的本地 Go workspace（`server` 与 `../relay`）。
 完整 Skill 支持要求 Relay `v0.5.15` 或更新版本。`server/go.mod`、
-`.env.example` 和 Compose/Dockerfile 的默认版本统一使用 `v0.5.15`；
+`.env.example` 和 Compose/Dockerfile 的默认版本统一使用 `v0.8.5`；
 已有部署若配置了 `RELAY_VERSION`，升级时也需更新该覆盖值。
 
 ### 更新 AgentBuddy Skill
@@ -563,3 +563,25 @@ Skill ID、创建时间以及 Agent／审查流程的关联保持不变。
 现有数据。并发修改返回 HTTP 409，需要重新读取详情后再更新。
 新任务读取更新后的完整包；已提交任务继续使用提交时的 Skill 快照。
 该功能由用户手动触发，没有新增定时同步任务或数据库迁移。
+
+### 会话回复中的远端文件
+
+登录用户可以通过 `GET /api/v1/runs/{runId}/files/content?path=<文件路径>`
+预览 Agent 回复中链接的文件，通过 `/files/download` 下载原始字节。
+图片（PNG、JPEG、GIF、WebP、SVG）、PDF、Markdown 和文本在工作台内预览；
+其他文件类型提供下载。绝对路径与 `file:///...` 链接均从该 Run 实际执行的
+Node 读取，包括 AGY 的 `.gemini/antigravity-cli/brain` 等工作目录之外的产物。
+不会根据当前会话选中的 Runtime 或项目机器重新定位旧文件。
+
+接口先校验 Workspace 和 Run 权限，再使用 Markdown 语法解析该轮 Agent
+回复中的文件链接。用户消息、代码块内的假链接、其他 Run 的链接或任意路径
+不构成读取授权。Markdown 文档中的相对图片按文档目录解析；请求通过
+`sourcePath` 指定原文档，后端校验该文档确实出现在回复中，并读取它的实际
+内容确认子文件引用。会话协作访问遵循原会话共享权限，匿名分享快照不开放
+远端文件访问。
+
+预览最多 8 MiB，下载最多 32 MiB。下载不会转码或截断，超过限额会明确报错。
+SVG 使用图片上下文，PDF 仅通过 `application/pdf` Blob URL 交给浏览器原生查看器，
+HTML 作为文本显示；不会把文件内容插入网页执行。读取要求原 Node 在线且文件仍存在，尚不自动归档为
+持久 Artifact。需一起更新 Steer 前后端、Relay Server 和执行 Node（Relay `v0.8.5` 或更新版本）；此次文件
+读取功能没有增加数据库迁移，原工作目录浏览接口继续保持目录边界检查。

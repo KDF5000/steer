@@ -175,12 +175,14 @@ func TestRuntimeBindingHTTPContract(t *testing.T) {
 		return response
 	}
 	var generatedEnrollment struct {
-		NodeToken string    `json:"nodeToken"`
-		Token     string    `json:"token"`
-		NodeID    string    `json:"nodeId"`
-		ExpiresAt time.Time `json:"expiresAt"`
+		InstallPath string    `json:"installPath"`
+		NodeToken   string    `json:"nodeToken"`
+		Token       string    `json:"token"`
+		NodeID      string    `json:"nodeId"`
+		ExpiresAt   time.Time `json:"expiresAt"`
 	}
-	enrollmentResponse := call(http.MethodPost, "/relay-node-enrollments", "", http.StatusCreated)
+	call(http.MethodPost, "/relay-node-enrollments", `{"relayServerUrl":"file:///tmp/relay"}`, http.StatusBadRequest)
+	enrollmentResponse := call(http.MethodPost, "/relay-node-enrollments", `{"relayServerUrl":"http://10.37.127.105:8787","steerServerUrl":"https://steer.example.test/api/v1"}`, http.StatusCreated)
 	if enrollmentResponse.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("credential response may be cached")
 	}
@@ -190,6 +192,36 @@ func TestRuntimeBindingHTTPContract(t *testing.T) {
 	if generatedEnrollment.NodeToken != "relay_node_v1.test-scoped-credential" || !strings.HasPrefix(generatedEnrollment.Token, "steer_enr_") || !strings.HasPrefix(generatedEnrollment.NodeID, "node_") || generatedEnrollment.ExpiresAt.Before(time.Now()) {
 		t.Fatalf("invalid generated enrollment: %+v", generatedEnrollment)
 	}
+	installRequest := func(path string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1"+path, nil))
+		if response.Code != want {
+			t.Fatalf("public install = %d, want %d: %s", response.Code, want, response.Body.String())
+		}
+		return response
+	}
+	if generatedEnrollment.InstallPath != "/relay-node-enrollments/"+generatedEnrollment.Token+"/install.sh" {
+		t.Fatal("incorrect installation path")
+	}
+	for i := 0; i < 2; i++ {
+		response := installRequest(generatedEnrollment.InstallPath, http.StatusOK)
+		if response.Header().Get("Cache-Control") != "no-store" || !strings.HasPrefix(response.Header().Get("Content-Type"), "text/x-shellscript") {
+			t.Fatal("installation script may be cached or has wrong content type")
+		}
+		if !strings.Contains(response.Body.String(), "--node-id '"+generatedEnrollment.NodeID+"'") || !strings.Contains(response.Body.String(), "relay_node_v1.test-scoped-credential") || !strings.Contains(response.Body.String(), "--enrollment-token '"+generatedEnrollment.Token+"'") {
+			t.Fatal("script lost generated Node identity or credentials")
+		}
+		if !strings.Contains(response.Body.String(), "--server 'http://10.37.127.105:8787' --steer-server 'https://steer.example.test/api/v1'") {
+			t.Fatal("script lost selected installation addresses")
+		}
+	}
+	installRequest("/relay-node-enrollments/steer_enr_"+strings.Repeat("z", 43)+"/install.sh", http.StatusUnauthorized)
+	expiredToken := "steer_enr_" + strings.ReplaceAll(suffix, "-", "") + "expiredtest"
+	if _, err := st.CreateRelayNodeEnrollment(ctx, user.ID, tokenHash(expiredToken), "expired-"+suffix, time.Now().Add(-time.Minute), store.RelayNodeInstallOptions{RelayServerURL: relayServer.URL, SteerServerURL: "https://steer.example.test/api/v1"}); err != nil {
+		t.Fatal(err)
+	}
+	installRequest("/relay-node-enrollments/"+expiredToken+"/install.sh", http.StatusUnauthorized)
 	claimBody := `{"token":"` + generatedEnrollment.Token + `","nodeId":"` + generatedEnrollment.NodeID + `","name":"Claimed Node","capacity":2}`
 	call(http.MethodPost, "/relay-node-enrollments/claim", strings.Replace(claimBody, generatedEnrollment.NodeID, nodeID, 1), http.StatusUnauthorized)
 	publicRequest := httptest.NewRequest(http.MethodPost, "/api/v1/relay-node-enrollments/claim", strings.NewReader(claimBody))
@@ -199,6 +231,7 @@ func TestRuntimeBindingHTTPContract(t *testing.T) {
 	if publicResponse.Code != http.StatusCreated {
 		t.Fatalf("public enrollment claim = %d: %s", publicResponse.Code, publicResponse.Body.String())
 	}
+	installRequest(generatedEnrollment.InstallPath, http.StatusUnauthorized)
 	var ownedNodes []struct {
 		ID       string            `json:"id"`
 		Runtimes []json.RawMessage `json:"runtimes"`

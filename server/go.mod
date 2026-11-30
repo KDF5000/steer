@@ -3,10 +3,11 @@ module github.com/KDF5000/steer/server
 go 1.26
 
 require (
-	github.com/KDF5000/relay v0.5.15
+	github.com/KDF5000/relay v0.8.5
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/larksuite/oapi-sdk-go/v3 v3.12.0
+	github.com/yuin/goldmark v1.7.13
 	golang.org/x/crypto v0.55.0
 )
 

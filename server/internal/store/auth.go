@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -42,11 +43,17 @@ type Workspace struct {
 }
 
 type RelayNodeEnrollment struct {
-	NodeID      string
-	ID          string
-	OwnerUserID string
-	TokenHash   string
-	ExpiresAt   time.Time
+	NodeID         string
+	ID             string
+	OwnerUserID    string
+	TokenHash      string
+	ExpiresAt      time.Time
+	InstallOptions RelayNodeInstallOptions
+}
+
+type RelayNodeInstallOptions struct {
+	RelayServerURL string `json:"relayServerUrl"`
+	SteerServerURL string `json:"steerServerUrl"`
 }
 
 type RelayNode struct {
@@ -204,10 +211,33 @@ func (s *Store) CreateWorkspace(ctx context.Context, userID, name string) (Works
 		uuid.NewString(), name, userID))
 }
 
-func (s *Store) CreateRelayNodeEnrollment(ctx context.Context, userID, hash, nodeID string, expiresAt time.Time) (RelayNodeEnrollment, error) {
+func (s *Store) CreateRelayNodeEnrollment(ctx context.Context, userID, hash, nodeID string, expiresAt time.Time, options ...RelayNodeInstallOptions) (RelayNodeEnrollment, error) {
 	enrollment := RelayNodeEnrollment{ID: uuid.NewString(), OwnerUserID: userID, TokenHash: hash, NodeID: nodeID, ExpiresAt: expiresAt}
-	_, err := s.pool.Exec(ctx, `INSERT INTO relay_node_enrollments(id,owner_user_id,token_hash,expires_at,node_id) VALUES($1,$2,$3,$4,$5)`,
-		enrollment.ID, enrollment.OwnerUserID, enrollment.TokenHash, enrollment.ExpiresAt, enrollment.NodeID)
+	if len(options) > 0 {
+		enrollment.InstallOptions = options[0]
+	}
+	raw, err := json.Marshal(enrollment.InstallOptions)
+	if err != nil {
+		return enrollment, err
+	}
+	_, err = s.pool.Exec(ctx, `INSERT INTO relay_node_enrollments(id,owner_user_id,token_hash,expires_at,node_id,install_options) VALUES($1,$2,$3,$4,$5,$6)`,
+		enrollment.ID, enrollment.OwnerUserID, enrollment.TokenHash, enrollment.ExpiresAt, enrollment.NodeID, raw)
+	return enrollment, err
+}
+
+// ActiveRelayNodeEnrollment checks installation access without consuming the
+// token. Only claim consumes it, so a failed download can be retried.
+func (s *Store) ActiveRelayNodeEnrollment(ctx context.Context, hash string) (RelayNodeEnrollment, error) {
+	var enrollment RelayNodeEnrollment
+	var raw []byte
+	err := s.pool.QueryRow(ctx, `SELECT id,owner_user_id,token_hash,node_id,expires_at,install_options FROM relay_node_enrollments WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now()`, hash).
+		Scan(&enrollment.ID, &enrollment.OwnerUserID, &enrollment.TokenHash, &enrollment.NodeID, &enrollment.ExpiresAt, &raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return enrollment, ErrNotFound
+	}
+	if err == nil {
+		err = json.Unmarshal(raw, &enrollment.InstallOptions)
+	}
 	return enrollment, err
 }
 
