@@ -355,7 +355,21 @@ for rt in cfg.get("runtimes", []):
     extra_mounts = []
     cmd = rt.get("command") or ""
     resolved_cmd = shutil.which(cmd) if cmd else None
-    if resolved_cmd:
+    trae_share = os.path.expanduser("~/.local/share/traex")
+    trae_current_bin = os.path.join(trae_share, "current", "traex")
+    if rt_provider == "trae" and resolved_cmd and os.path.isfile(trae_current_bin):
+        # Mount ~/.local/share/traex and resolve through current/ so traex auto-updates
+        # (e.g. 0.217 -> 0.218) never leave stale hardcoded version paths in node.json.
+        real_share = os.path.realpath(trae_share)
+        extra_mounts.append("{0}:{0}:ro".format(real_share))
+        if trae_share != real_share:
+            extra_mounts.append("{0}:{1}:ro".format(real_share, trae_share))
+        extra_mounts.append("{0}:{1}:ro".format(trae_current_bin, resolved_cmd))
+        trae_current_host = os.path.join(trae_share, "current", "traex-code-mode-host")
+        if os.path.isfile(trae_current_host):
+            cmd_dir = os.path.dirname(resolved_cmd)
+            extra_mounts.append("{0}:{1}:ro".format(trae_current_host, os.path.join(cmd_dir, "traex-code-mode-host")))
+    elif resolved_cmd:
         real_cmd = os.path.realpath(resolved_cmd)
         extra_mounts.append("{0}:{0}:ro".format(real_cmd))
         if resolved_cmd != real_cmd:

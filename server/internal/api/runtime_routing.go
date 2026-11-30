@@ -153,6 +153,17 @@ func poolRuntimeHealthy(nodes []controlplane.Node, runtimeID, provider string, a
 	return false
 }
 
+func nodeIDForRuntime(nodes []controlplane.Node, runtimeID string) string {
+	for _, node := range nodes {
+		for _, rt := range node.Runtimes {
+			if rt.ID == runtimeID {
+				return node.ID
+			}
+		}
+	}
+	return runtimeNodeID(runtimeID)
+}
+
 func nodeDisplayNameForRuntime(nodes []controlplane.Node, runtimeID string) string {
 	for _, node := range nodes {
 		for _, rt := range node.Runtimes {
@@ -181,8 +192,10 @@ func (s *Server) resolvePoolSessionRuntime(ctx context.Context, workspaceID, exi
 	}
 	newNodeName := nodeDisplayNameForRuntime(nodes, nextRuntimeID)
 	if s.store != nil {
-		if rn, rnErr := s.store.RelayNodeByID(ctx, runtimeNodeID(nextRuntimeID)); rnErr == nil && strings.TrimSpace(rn.Name) != "" {
-			newNodeName = strings.TrimSpace(rn.Name)
+		if targetNodeID := nodeIDForRuntime(nodes, nextRuntimeID); targetNodeID != "" {
+			if rn, rnErr := s.store.RelayNodeByID(ctx, targetNodeID); rnErr == nil && strings.TrimSpace(rn.Name) != "" {
+				newNodeName = strings.TrimSpace(rn.Name)
+			}
 		}
 	}
 	notice := fmt.Sprintf("ℹ️ 原执行节点暂不可用，已自动切换至 %s 并恢复历史对话（原工作区未保存的本地临时文件不会保留）。", newNodeName)

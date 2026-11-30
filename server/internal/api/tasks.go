@@ -275,19 +275,15 @@ func (s *Server) submitConversationTask(ctx context.Context, wid string, in chat
 		}
 		executionRuntimeID = &resolved
 	} else if session.ExecutionRuntimeID != nil && strings.TrimSpace(*session.ExecutionRuntimeID) != "" {
-		physical, resolveErr := s.physicalRuntimeID(ctx, executionWid, *session.ExecutionRuntimeID)
 		if in.ExecutionMode == "pool" {
-			existingPhysical := physical
-			if resolveErr != nil {
-				existingPhysical = *session.ExecutionRuntimeID
-			}
-			nextRuntimeID, notice, poolErr := s.resolvePoolSessionRuntime(ctx, executionWid, existingPhysical, agent.RuntimeProvider, in.AllowedRuntimeIDs, in.RoutingKey)
+			nextRuntimeID, notice, poolErr := s.resolvePoolSessionRuntime(ctx, executionWid, *session.ExecutionRuntimeID, agent.RuntimeProvider, in.AllowedRuntimeIDs, in.RoutingKey)
 			if poolErr != nil {
 				return submittedTask{}, false, poolErr
 			}
 			executionRuntimeID = &nextRuntimeID
 			failoverNotice = notice
 		} else {
+			physical, resolveErr := s.physicalRuntimeID(ctx, executionWid, *session.ExecutionRuntimeID)
 			if resolveErr != nil {
 				return submittedTask{}, false, resolveErr
 			}
@@ -359,6 +355,10 @@ func (s *Server) submitConversationTask(ctx context.Context, wid string, in chat
 	previous, err := s.store.Messages(ctx, wid, conversationID)
 	if err != nil {
 		return submittedTask{}, false, err
+	}
+	if len(previous) == 0 {
+		// Brand-new conversation (e.g. after /new) has no prior node to fail over from.
+		failoverNotice = ""
 	}
 	runPrompt := in.Prompt
 	if runPrompt == "" {
