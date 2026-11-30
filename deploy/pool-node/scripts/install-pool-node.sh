@@ -254,26 +254,61 @@ with open(cfg_path) as f:
 existing_proxy = cfg.get("proxy") or {}
 tools = dict(existing_proxy.get("tools") or {})
 bytedcli_path = shutil.which("bytedcli")
-if bytedcli_path and "bytedcli" not in tools:
-    tools["bytedcli"] = {
-        "bin": bytedcli_path,
-        "env": {
-            "BYTEDCLI_PROFILE": "{{.User.BytedCLIProfile}}",
-            "KRB5CCNAME": "FILE:/dev/null"
-        },
-        "unset_env": ["SSH_AUTH_SOCK"],
-        "require_approval": ["codebase mr merge*", "tce deploy*"],
-        "timeout_sec": 60,
-        "auth": {
-            "provider": "bytedcli",
-            "check_cmd": ["--json", "auth", "status"],
-            "begin_cmd": ["--json", "auth", "login", "--begin"],
-            "complete_cmd": ["--json", "auth", "login", "--complete"],
-            "vault_dir": "~/.local/share/bytedcli/profiles/{{.User.BytedCLIProfile}}",
-            "title": "ByteCloud 身份授权",
-            "summary": "请点击下方按钮完成本人 ByteCloud 授权，授权后自动继续执行并在所有 Pool 节点间同步。"
-        }
+if bytedcli_path:
+    bytedcli_env = {
+        "BYTEDCLI_PROFILE": "{{.User.BytedCLIProfile}}",
+        "KRB5CCNAME": "FILE:/dev/null"
     }
+    # If bytedcli is a Node script installed via nvm, ensure its Node bin dir is in PATH.
+    real_bytedcli = os.path.realpath(bytedcli_path)
+    node_candidates = [os.path.dirname(bytedcli_path)]
+    if os.path.islink(bytedcli_path):
+        link_target = os.readlink(bytedcli_path)
+        if not os.path.isabs(link_target):
+            link_target = os.path.join(os.path.dirname(bytedcli_path), link_target)
+        node_candidates.append(os.path.dirname(link_target))
+    cur_dir = os.path.dirname(real_bytedcli)
+    for _ in range(8):
+        if not cur_dir or cur_dir == "/":
+            break
+        node_candidates.append(cur_dir)
+        node_candidates.append(os.path.join(cur_dir, "bin"))
+        parent_dir = os.path.dirname(cur_dir)
+        if parent_dir == cur_dir:
+            break
+        cur_dir = parent_dir
+    for candidate_dir in node_candidates:
+        if os.path.isfile(os.path.join(candidate_dir, "node")):
+            base_path = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
+            if candidate_dir not in base_path.split(":"):
+                bytedcli_env["PATH"] = candidate_dir + ":" + base_path
+            else:
+                bytedcli_env["PATH"] = base_path
+            break
+    if "bytedcli" not in tools:
+        tools["bytedcli"] = {
+            "bin": bytedcli_path,
+            "env": bytedcli_env,
+            "unset_env": ["SSH_AUTH_SOCK"],
+            "require_approval": ["codebase mr merge*", "tce deploy*"],
+            "timeout_sec": 60,
+            "shared_files": {
+                "~/.local/share/bytedcli/data/plugin-lock.json": "~/.local/share/bytedcli/profiles/{{.User.BytedCLIProfile}}/data/plugin-lock.json"
+            },
+            "auth": {
+                "provider": "bytedcli",
+                "check_cmd": ["--json", "auth", "status"],
+                "begin_cmd": ["--json", "auth", "login", "--begin"],
+                "complete_cmd": ["--json", "auth", "login", "--complete"],
+                "vault_dir": "~/.local/share/bytedcli/profiles/{{.User.BytedCLIProfile}}",
+                "title": "ByteCloud 身份授权",
+                "summary": "请点击下方按钮完成本人 ByteCloud 授权，授权后自动继续执行并在所有 Pool 节点间同步。"
+            }
+        }
+    else:
+        tools["bytedcli"].setdefault("shared_files", {})["~/.local/share/bytedcli/data/plugin-lock.json"] = "~/.local/share/bytedcli/profiles/{{.User.BytedCLIProfile}}/data/plugin-lock.json"
+        if "PATH" in bytedcli_env:
+            tools["bytedcli"].setdefault("env", {})["PATH"] = bytedcli_env["PATH"]
 lark_path = shutil.which("lark-cli")
 if lark_path and "lark-cli" not in tools:
     tools["lark-cli"] = {
