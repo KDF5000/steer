@@ -524,7 +524,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 				return
 			}
 		}
-		if r.URL.Path == "/health" || r.URL.Path == "/api/v1/auth/register" || r.URL.Path == "/api/v1/auth/login" || r.URL.Path == "/api/v1/relay-node-enrollments/claim" || (r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/shares/")) {
+		if r.URL.Path == "/health" || r.URL.Path == "/api/v1/auth/register" || r.URL.Path == "/api/v1/auth/login" || r.URL.Path == "/api/v1/relay-node-enrollments/claim" || r.URL.Path == "/api/v1/sandbox-challenges" || strings.HasPrefix(r.URL.Path, "/api/v1/sandbox-challenges/") || strings.HasPrefix(r.URL.Path, "/api/v1/sandbox-vault/") || (r.Method == http.MethodGet && (strings.HasPrefix(r.URL.Path, "/api/v1/shares/") || strings.HasPrefix(r.URL.Path, "/pool-node/") || strings.HasPrefix(r.URL.Path, "/api/v1/pool-node/"))) {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -65,6 +65,12 @@ export type WorkspaceAPIKeyRecord = {
   revokedAt: string | null;
 };
 
+export type IntegrationPreloadRepo = {
+  repo: string;
+  branch?: string;
+  subdir?: string;
+};
+
 export type WorkspaceIntegrationRecord = {
   id: string;
   workspaceId: string;
@@ -74,6 +80,9 @@ export type WorkspaceIntegrationRecord = {
   secretConfigured: boolean;
   agentId: string;
   projectId: string | null;
+  executionMode: 'fixed' | 'pool';
+  allowedRuntimeIds: string[];
+  preloadRepos: IntegrationPreloadRepo[];
   enabled: boolean;
   streamReplies: boolean;
   status: 'connecting' | 'connected' | 'error' | 'disabled';
@@ -89,6 +98,9 @@ export type FeishuIntegrationInput = {
   appSecret?: string;
   agentId: string;
   projectId?: string | null;
+  executionMode?: 'fixed' | 'pool';
+  allowedRuntimeIds?: string[];
+  preloadRepos?: IntegrationPreloadRepo[];
   streamReplies?: boolean;
   enabled: boolean;
 };
@@ -892,6 +904,7 @@ export const steer = {
       method: 'DELETE',
     }),
   integrations: () => request<WorkspaceIntegrationRecord[]>('/integrations'),
+  poolNodeConfig: () => request<{ hmacSecret: string }>('/pool-node-config'),
   codebaseConnection: (signal?: AbortSignal) =>
     request<CodebaseConnectionRecord | null>('/codebase/connection', {
       signal,

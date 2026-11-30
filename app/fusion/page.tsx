@@ -263,7 +263,76 @@ type RuntimeChoice = {
   checkedAt?: string;
   supportsReasoningEffort?: boolean;
   unavailable?: boolean;
+  nodeLabels?: Record<string, string>;
+  nodeVersion?: string;
 };
+
+function renderPoolStatusBadge(
+  labels: Record<string, string> | undefined,
+  t: (text: string) => string,
+) {
+  const ready = labels?.pool_ready === 'true';
+  const mode = labels?.sandbox_mode || '';
+  const reason = labels?.sandbox_reason || '';
+  if (ready) {
+    return (
+      <span
+        title={t('Docker sandbox and steer-proxy are ready')}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          padding: '1px 7px',
+          borderRadius: '999px',
+          fontSize: '11px',
+          fontWeight: 500,
+          background: 'rgba(16, 185, 129, 0.14)',
+          color: '#059669',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {t('Pool Ready')}
+      </span>
+    );
+  }
+  if (mode === 'docker') {
+    return (
+      <span
+        title={reason || t('Sandbox configured but not healthy')}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          padding: '1px 7px',
+          borderRadius: '999px',
+          fontSize: '11px',
+          fontWeight: 500,
+          background: 'rgba(239, 68, 68, 0.14)',
+          color: '#dc2626',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {reason ? `${t('Pool Issue')}: ${reason}` : t('Pool Issue')}
+      </span>
+    );
+  }
+  return (
+    <span
+      title={t('Run the pool node setup command on this machine to enable Docker sandbox')}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        padding: '1px 7px',
+        borderRadius: '999px',
+        fontSize: '11px',
+        fontWeight: 500,
+        background: 'rgba(245, 158, 11, 0.14)',
+        color: '#b45309',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {t('No Sandbox')}
+    </span>
+  );
+}
 
 function projectRunError(
   error: string | undefined,
@@ -1216,6 +1285,7 @@ export default function Fusion() {
       modelCatalog: runtime.model_catalog,
       checkedAt: runtime.model_catalog_checked_at || runtime.checked_at,
       supportsReasoningEffort: runtime.supports_reasoning_effort,
+      nodeLabels: node.labels,
     })),
   );
   const selectedProject = collaborationShare
@@ -3961,6 +4031,7 @@ export default function Fusion() {
           <SystemSettingsView
             agents={agentList}
             projects={projectList}
+            runtimes={runtimeChoices}
             settings={workspaceSettings}
             onSettings={setWorkspaceSettings}
             onNotice={setNotice}
@@ -7391,6 +7462,8 @@ function AgentsView({
                   <small className={`is-${node.state || 'unknown'}`}>
                     {nodeStatus(node)}
                   </small>
+                  {node.state === 'online' &&
+                    renderPoolStatusBadge(node.labels, t)}
                 </span>
                 {node.state === 'offline' && (
                   <button
@@ -7461,12 +7534,19 @@ function AgentsView({
 function SystemSettingsView({
   agents,
   projects,
+  runtimes,
   settings,
   onSettings,
   onNotice,
 }: {
   agents: AgentItem[];
   projects: ProjectRecord[];
+  runtimes: Array<{
+    runtimeId: string;
+    label: string;
+    provider: string;
+    nodeLabels?: Record<string, string>;
+  }>;
   settings: WorkspaceSettingsRecord | null;
   onSettings: (settings: WorkspaceSettingsRecord) => void;
   onNotice: (message: string) => void;
@@ -7494,10 +7574,20 @@ function SystemSettingsView({
   const [integrationSecret, setIntegrationSecret] = useState('');
   const [integrationAgentID, setIntegrationAgentID] = useState('');
   const [integrationProjectID, setIntegrationProjectID] = useState('');
+  const [integrationExecutionMode, setIntegrationExecutionMode] = useState<
+    'fixed' | 'pool'
+  >('fixed');
+  const [integrationAllowedRuntimes, setIntegrationAllowedRuntimes] = useState<
+    string[]
+  >([]);
+  const [integrationPreloadRepos, setIntegrationPreloadRepos] = useState<
+    Array<{ repo: string; branch?: string; subdir?: string }>
+  >([]);
   const [integrationEnabled, setIntegrationEnabled] = useState(true);
   const [integrationStreamReplies, setIntegrationStreamReplies] =
     useState(false);
   const [integrationSaving, setIntegrationSaving] = useState(false);
+  const [poolNodeHMACSecret, setPoolNodeHMACSecret] = useState('');
   const [deletingIntegration, setDeletingIntegration] =
     useState<WorkspaceIntegrationRecord | null>(null);
   const selected = agents.find((agent) => agent.id === settings?.systemAgentId);
@@ -7526,6 +7616,28 @@ function SystemSettingsView({
       active = false;
     };
   }, [onNotice, settings?.workspaceId]);
+
+  useEffect(() => {
+    if (
+      !integrationDialog ||
+      integrationExecutionMode !== 'pool' ||
+      poolNodeHMACSecret
+    ) {
+      return;
+    }
+    let active = true;
+    steer
+      .poolNodeConfig()
+      .then((cfg) => {
+        if (active && cfg.hmacSecret) {
+          setPoolNodeHMACSecret(cfg.hmacSecret);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [integrationDialog, integrationExecutionMode, poolNodeHMACSecret]);
 
   const loadIntegrations = useCallback(() => {
     steer
@@ -7557,6 +7669,9 @@ function SystemSettingsView({
     setIntegrationSecret('');
     setIntegrationAgentID(item?.agentId || agents[0]?.id || '');
     setIntegrationProjectID(item?.projectId || '');
+    setIntegrationExecutionMode(item?.executionMode || 'fixed');
+    setIntegrationAllowedRuntimes(item?.allowedRuntimeIds || []);
+    setIntegrationPreloadRepos(item?.preloadRepos || []);
     setIntegrationEnabled(item?.enabled ?? true);
     setIntegrationStreamReplies(item?.streamReplies ?? false);
     setIntegrationDialog(true);
@@ -7574,7 +7689,23 @@ function SystemSettingsView({
           ? { appSecret: integrationSecret.trim() }
           : {}),
         agentId: integrationAgentID,
-        projectId: integrationProjectID || null,
+        projectId:
+          integrationExecutionMode === 'pool'
+            ? null
+            : integrationProjectID || null,
+        executionMode: integrationExecutionMode,
+        allowedRuntimeIds:
+          integrationExecutionMode === 'pool' ? integrationAllowedRuntimes : [],
+        preloadRepos:
+          integrationExecutionMode === 'pool'
+            ? integrationPreloadRepos
+                .map((r) => ({
+                  repo: r.repo.trim(),
+                  branch: (r.branch || '').trim(),
+                  subdir: (r.subdir || '').trim(),
+                }))
+                .filter((r) => r.repo !== '')
+            : [],
         enabled: integrationEnabled,
         streamReplies: integrationStreamReplies,
       };
@@ -7629,6 +7760,9 @@ function SystemSettingsView({
         appId: item.appId,
         agentId: item.agentId,
         projectId: item.projectId,
+        executionMode: item.executionMode || 'fixed',
+        allowedRuntimeIds: item.allowedRuntimeIds || [],
+        preloadRepos: item.preloadRepos || [],
         streamReplies: item.streamReplies,
         enabled,
       });
@@ -8060,7 +8194,15 @@ function SystemSettingsView({
           if (!open) setEditingIntegration(null);
         }}
       >
-        <DialogContent className="ws-workspace-dialog ws-integration-dialog">
+        <DialogContent
+          className="ws-workspace-dialog ws-integration-dialog"
+          style={{
+            maxHeight: '85vh',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+          }}
+        >
           <DialogTitle>
             {editingIntegration
               ? t('Edit Feishu integration')
@@ -8071,7 +8213,27 @@ function SystemSettingsView({
               'Connect a Feishu app bot to an Agent and choose an optional default Project.',
             )}
           </DialogDescription>
-          <form onSubmit={(event) => void saveIntegration(event)}>
+          <form
+            onSubmit={(event) => void saveIntegration(event)}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              flex: 1,
+              minHeight: 0,
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                flex: 1,
+                minHeight: 0,
+                overflowY: 'auto',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '14px',
+                paddingRight: '4px',
+              }}
+            >
             <section className="ws-integration-panel">
               <div className="ws-integration-section-heading">
                 <div>
@@ -8150,9 +8312,74 @@ function SystemSettingsView({
                   </span>
                 </div>
               </div>
+              <div
+                style={{
+                  display: 'flex',
+                  gap: '8px',
+                  marginBottom: '12px',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setIntegrationExecutionMode('fixed')}
+                  style={{
+                    flex: 1,
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    border:
+                      integrationExecutionMode === 'fixed'
+                        ? '1px solid var(--accent, #2563eb)'
+                        : '1px solid var(--border, #d4d4d8)',
+                    background:
+                      integrationExecutionMode === 'fixed'
+                        ? 'rgba(37, 99, 235, 0.08)'
+                        : 'transparent',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <strong style={{ display: 'block', fontSize: '13px' }}>
+                    {t('Single machine (fixed)')}
+                  </strong>
+                  <small style={{ opacity: 0.75 }}>
+                    {t('Bind to Agent runtime & local/Git Project')}
+                  </small>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIntegrationExecutionMode('pool');
+                    setIntegrationProjectID('');
+                  }}
+                  style={{
+                    flex: 1,
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    border:
+                      integrationExecutionMode === 'pool'
+                        ? '1px solid var(--accent, #2563eb)'
+                        : '1px solid var(--border, #d4d4d8)',
+                    background:
+                      integrationExecutionMode === 'pool'
+                        ? 'rgba(37, 99, 235, 0.08)'
+                        : 'transparent',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <strong style={{ display: 'block', fontSize: '13px' }}>
+                    {t('Multi-machine pool')}
+                  </strong>
+                  <small style={{ opacity: 0.75 }}>
+                    {t('Hash by sender open_id + preload Git repos')}
+                  </small>
+                </button>
+              </div>
               <div className="ws-integration-fields">
                 <label className="ws-integration-agent-field">
-                  {t('Agent')}
+                  {integrationExecutionMode === 'pool'
+                    ? t('Agent (role template)')
+                    : t('Agent')}
                   <Select
                     value={integrationAgentID}
                     onValueChange={(value) =>
@@ -8173,65 +8400,388 @@ function SystemSettingsView({
                     </SelectContent>
                   </Select>
                 </label>
-                <label>
-                  {t('Default Project')}
-                  <Select
-                    value={integrationProjectID || '__none__'}
-                    onValueChange={(value) =>
-                      setIntegrationProjectID(
-                        value === '__none__' ? '' : String(value),
-                      )
-                    }
-                  >
-                    <SelectTrigger className="ws-integration-select">
-                      <span>
-                        {selectedIntegrationProject?.name ||
-                          t('No default Project')}
-                      </span>
-                    </SelectTrigger>
-                    <SelectContent className="ws-select-popup">
-                      <SelectItem value="__none__">
-                        {t('No default Project')}
-                      </SelectItem>
-                      {projects.map((project) => (
-                        <SelectItem key={project.id} value={project.id}>
-                          {project.name}
+                {integrationExecutionMode === 'fixed' ? (
+                  <label>
+                    {t('Default Project')}
+                    <Select
+                      value={integrationProjectID || '__none__'}
+                      onValueChange={(value) =>
+                        setIntegrationProjectID(
+                          value === '__none__' ? '' : String(value),
+                        )
+                      }
+                    >
+                      <SelectTrigger className="ws-integration-select">
+                        <span>
+                          {selectedIntegrationProject?.name ||
+                            t('No default Project')}
+                        </span>
+                      </SelectTrigger>
+                      <SelectContent className="ws-select-popup">
+                        <SelectItem value="__none__">
+                          {t('No default Project')}
                         </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </label>
+                        {projects.map((project) => (
+                          <SelectItem key={project.id} value={project.id}>
+                            {project.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </label>
+                ) : null}
               </div>
-              <div className="ws-integration-project-note">
-                <p>
-                  {t(
-                    'Private and group chats use the default Project unless separately bound.',
-                  )}
-                </p>
-                <div>
-                  <span>
-                    <code>/projects</code>
-                    {t('List available Projects')}
-                  </span>
-                  <span>
-                    <code>/project &lt;{t('Project name')}&gt;</code>
-                    {t('Bind this chat or thread')}
-                  </span>
+              {integrationExecutionMode === 'fixed' ? (
+                <div className="ws-integration-project-note">
+                  <p>
+                    {t(
+                      'Private and group chats use the default Project unless separately bound.',
+                    )}
+                  </p>
+                  <div>
+                    <span>
+                      <code>/projects</code>
+                      {t('List available Projects')}
+                    </span>
+                    <span>
+                      <code>/project &lt;{t('Project name')}&gt;</code>
+                      {t('Bind this chat or thread')}
+                    </span>
+                  </div>
                 </div>
-              </div>
+              ) : null}
             </section>
+            {integrationExecutionMode === 'pool' && selectedIntegrationAgent ? (
+              <section className="ws-integration-panel">
+                <div className="ws-integration-section-heading">
+                  <div>
+                    <strong>{t('Execution machine pool')}</strong>
+                    <span>
+                      {t(
+                        'Select machines for this bot. New Feishu sessions hash by sender open_id and overflow automatically when full.',
+                      )}
+                    </span>
+                  </div>
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '6px',
+                    marginTop: '6px',
+                  }}
+                >
+                  {runtimes
+                    .filter(
+                      (rt) =>
+                        rt.provider ===
+                        selectedIntegrationAgent.runtimeProvider,
+                    )
+                    .map((rt) => {
+                      const checked = integrationAllowedRuntimes.includes(
+                        rt.runtimeId,
+                      );
+                      return (
+                        <label
+                          key={rt.runtimeId}
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: '10px',
+                            padding: '8px 12px',
+                            borderRadius: '8px',
+                            border: checked
+                              ? '1px solid var(--accent, #2563eb)'
+                              : '1px solid var(--border, #e4e4e7)',
+                            background: checked
+                              ? 'rgba(37, 99, 235, 0.06)'
+                              : 'transparent',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            style={{
+                              width: '16px',
+                              height: '16px',
+                              margin: 0,
+                              flexShrink: 0,
+                              cursor: 'pointer',
+                            }}
+                            onChange={(event) => {
+                              setIntegrationAllowedRuntimes((prev) =>
+                                event.target.checked
+                                  ? [...prev, rt.runtimeId]
+                                  : prev.filter((id) => id !== rt.runtimeId),
+                              );
+                            }}
+                          />
+                          <div
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'row',
+                              alignItems: 'baseline',
+                              justifyContent: 'space-between',
+                              gap: '12px',
+                              flex: 1,
+                              minWidth: 0,
+                            }}
+                          >
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '8px',
+                                minWidth: 0,
+                              }}
+                            >
+                              <strong
+                                style={{
+                                  fontSize: '13px',
+                                  fontWeight: 600,
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {rt.label}
+                              </strong>
+                              {renderPoolStatusBadge(rt.nodeLabels, t)}
+                            </span>
+                            <small
+                              style={{
+                                fontSize: '12px',
+                                opacity: 0.6,
+                                fontFamily: 'monospace',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                              title={rt.runtimeId}
+                            >
+                              {rt.runtimeId}
+                            </small>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  {runtimes.filter(
+                    (rt) =>
+                      rt.provider === selectedIntegrationAgent.runtimeProvider,
+                  ).length === 0 ? (
+                    <small>
+                      {t(
+                        'No compatible Runtimes are currently assigned to this workspace.',
+                      )}
+                    </small>
+                  ) : null}
+                </div>
+                <div
+                  style={{
+                    marginTop: '14px',
+                    paddingTop: '12px',
+                    borderTop: '1px solid var(--border, #e4e4e7)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: '8px',
+                    }}
+                  >
+                    <div>
+                      <strong style={{ display: 'block', fontSize: '13px' }}>
+                        {t('Preload Git repositories')}
+                      </strong>
+                      <small style={{ opacity: 0.75 }}>
+                        {t(
+                          'Auto-checked out via steer-proxy pool on container start and written to AGENTS.md.',
+                        )}
+                      </small>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        setIntegrationPreloadRepos((prev) => [
+                          ...prev,
+                          { repo: '', branch: '', subdir: '' },
+                        ])
+                      }
+                    >
+                      {t('+ Add repo')}
+                    </Button>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '8px',
+                    }}
+                  >
+                    {integrationPreloadRepos.map((item, idx) => (
+                      <div
+                        key={idx}
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: '1.4fr 1fr 1fr auto',
+                          gap: '6px',
+                          alignItems: 'center',
+                        }}
+                      >
+                        <input
+                          value={item.repo}
+                          placeholder="code.byted.org/storage/bytestore"
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setIntegrationPreloadRepos((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, repo: val } : row,
+                              ),
+                            );
+                          }}
+                        />
+                        <input
+                          value={item.branch || ''}
+                          placeholder="dev-v2.3.1"
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setIntegrationPreloadRepos((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, branch: val } : row,
+                              ),
+                            );
+                          }}
+                        />
+                        <input
+                          value={item.subdir || ''}
+                          placeholder="subdir (optional)"
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setIntegrationPreloadRepos((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, subdir: val } : row,
+                              ),
+                            );
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            setIntegrationPreloadRepos((prev) =>
+                              prev.filter((_, i) => i !== idx),
+                            )
+                          }
+                        >
+                          ×
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div
+                  style={{
+                    marginTop: '14px',
+                    paddingTop: '12px',
+                    borderTop: '1px solid var(--border, #e4e4e7)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: '6px',
+                    }}
+                  >
+                    <div>
+                      <strong style={{ display: 'block', fontSize: '13px' }}>
+                        {t('Pool node setup command')}
+                      </strong>
+                      <small style={{ opacity: 0.75 }}>
+                        {t(
+                          'Run on each pool machine to auto-install Docker, relay-node (with embedded sandbox proxy), and steer-task image.',
+                        )}
+                      </small>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!poolNodeHMACSecret}
+                      onClick={() => {
+                        const origin =
+                          typeof window !== 'undefined'
+                            ? window.location.origin
+                            : '';
+                        const base = `${origin}/api/v1/pool-node`;
+                        const cmd = `curl -fsSL ${base}/install.sh | STEER_BUNDLE_URL="${base}" STEER_PROXY_HMAC_SECRET="${poolNodeHMACSecret}" bash -s -- --provider all`;
+                        void navigator.clipboard.writeText(cmd);
+                        onNotice(t('Copied pool node install command.'));
+                      }}
+                    >
+                      {t('Copy command')}
+                    </Button>
+                  </div>
+                  <pre
+                    style={{
+                      margin: 0,
+                      padding: '8px 10px',
+                      borderRadius: '6px',
+                      background: 'rgba(0, 0, 0, 0.04)',
+                      fontSize: '11px',
+                      lineHeight: 1.45,
+                      overflowX: 'auto',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-all',
+                    }}
+                  >
+                    {`curl -fsSL ${
+                      typeof window !== 'undefined'
+                        ? window.location.origin
+                        : ''
+                    }/api/v1/pool-node/install.sh | STEER_BUNDLE_URL="${
+                      typeof window !== 'undefined'
+                        ? window.location.origin
+                        : ''
+                    }/api/v1/pool-node" STEER_PROXY_HMAC_SECRET="${
+                      poolNodeHMACSecret || 'loading...'
+                    }" bash -s -- --provider all`}
+                  </pre>
+                </div>
+              </section>
+            ) : null}
             <label
               className="ws-integration-enabled"
               aria-label={t('Stream replies')}
+              style={{
+                display: 'flex',
+                flexDirection: 'row',
+                alignItems: 'flex-start',
+                gap: '10px',
+                cursor: 'pointer',
+              }}
             >
               <input
                 type="checkbox"
                 checked={integrationStreamReplies}
+                style={{
+                  width: '16px',
+                  height: '16px',
+                  marginTop: '2px',
+                  flexShrink: 0,
+                  cursor: 'pointer',
+                }}
                 onChange={(event) =>
                   setIntegrationStreamReplies(event.target.checked)
                 }
               />
-              <span>
+              <span style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                 <strong>{t('Stream replies')}</strong>
                 <small>
                   {t(
@@ -8243,15 +8793,29 @@ function SystemSettingsView({
             <label
               className="ws-integration-enabled"
               aria-label={t('Enable after saving')}
+              style={{
+                display: 'flex',
+                flexDirection: 'row',
+                alignItems: 'flex-start',
+                gap: '10px',
+                cursor: 'pointer',
+              }}
             >
               <input
                 type="checkbox"
                 checked={integrationEnabled}
+                style={{
+                  width: '16px',
+                  height: '16px',
+                  marginTop: '2px',
+                  flexShrink: 0,
+                  cursor: 'pointer',
+                }}
                 onChange={(event) =>
                   setIntegrationEnabled(event.target.checked)
                 }
               />
-              <span>
+              <span style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                 <strong>{t('Enable after saving')}</strong>
                 <small>
                   {t('Start the bot connection immediately after saving.')}
@@ -8284,7 +8848,16 @@ function SystemSettingsView({
                 </li>
               </ol>
             </details>
-            <div className="ws-form-actions">
+            </div>
+            <div
+              className="ws-form-actions"
+              style={{
+                flexShrink: 0,
+                paddingTop: '12px',
+                marginTop: '8px',
+                borderTop: '1px solid var(--border, #e4e4e7)',
+              }}
+            >
               <button type="button" onClick={() => setIntegrationDialog(false)}>
                 {t('Cancel')}
               </button>
@@ -8948,6 +9521,8 @@ function RuntimeDialog({
               <Server aria-hidden="true" />
               <strong>{node.labels?.name || node.id}</strong>
               <small>{node.state || 'unknown'}</small>
+              {node.state === 'online' &&
+                renderPoolStatusBadge(node.labels, t)}
               {node.state === 'offline' && (
                 <button
                   type="button"

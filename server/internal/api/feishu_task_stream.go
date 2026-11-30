@@ -49,6 +49,7 @@ func feishuTaskAnswer(projection runProjection) string {
 func (m *integrationManager) watchFeishuTask(ctx context.Context, integration store.WorkspaceIntegration, client *lark.Client, bot channeltypes.Channel, msg *channeltypes.NormalizedMessage, task store.Task, eventID, threadKey string) error {
 	var reply *feishuLiveReply
 	cardFailed := false
+	var lastPatchAt time.Time
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -68,16 +69,42 @@ func (m *integrationManager) watchFeishuTask(ctx context.Context, integration st
 			if err != nil {
 				cardFailed = true
 				slog.Warn("Could not create Feishu task card", "task_id", task.ID, "error", err)
+			} else {
+				lastPatchAt = time.Now()
 			}
 		}
 		if reply != nil && !cardFailed {
 			content := feishuExecutionCard(string(projection.Run.Status), projection.Events, answer, reply.Token)
-			if content != reply.Content {
-				if err := patchFeishuCard(ctx, client, reply.MessageID, content); err != nil {
-					cardFailed = true
-					slog.Warn("Could not update Feishu task card", "task_id", task.ID, "error", err)
+			if content != reply.Content && (done || time.Since(lastPatchAt) >= 2*time.Second) {
+				var patchErr error
+				attempts := 1
+				if done {
+					attempts = 4
+				}
+				for attempt := 0; attempt < attempts; attempt++ {
+					if attempt > 0 {
+						select {
+						case <-ctx.Done():
+							return ctx.Err()
+						case <-time.After(time.Duration(attempt) * 800 * time.Millisecond):
+						}
+					}
+					patchErr = patchFeishuCard(ctx, client, reply.MessageID, content)
+					if patchErr == nil || !strings.Contains(patchErr.Error(), "230429") {
+						break
+					}
+				}
+				if patchErr != nil {
+					if !done && strings.Contains(patchErr.Error(), "230429") {
+						// Transient rate limit on intermediate update; keep trying on later ticks.
+						lastPatchAt = time.Now()
+					} else {
+						cardFailed = true
+						slog.Warn("Could not update Feishu task card", "task_id", task.ID, "error", patchErr)
+					}
 				} else {
 					reply.Content = content
+					lastPatchAt = time.Now()
 				}
 			}
 		}

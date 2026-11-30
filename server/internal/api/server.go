@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -38,9 +39,12 @@ type Server struct {
 	allowedOrigins   map[string]bool
 	authEnabled      bool
 	sessionTTL       time.Duration
-	credentialCipher cipher.AEAD
-	integrations     *integrationManager
-	watchPush        *apns.Client
+	credentialCipher  cipher.AEAD
+	integrations      *integrationManager
+	challenges        *sandboxChallengeHub
+	watchPush         *apns.Client
+	proxyHMACMu       sync.RWMutex
+	proxyHMACSecret   string
 }
 
 var errSystemAgentNotConfigured = errors.New("no system Agent is configured; choose one in System settings")
@@ -58,6 +62,7 @@ func New(st *store.Store, relayURL, relayToken, relayPublicURL, defaultWorkspace
 		option(server)
 	}
 	server.integrations = newIntegrationManager(server)
+	server.challenges = newSandboxChallengeHub()
 	return server
 }
 
@@ -114,6 +119,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/resource-shares/{id}", s.updateResourceShare)
 	mux.Handle("/api/v1/collaboration-access/{shareID}/{path...}", s.collaborationAccess(mux))
 	mux.HandleFunc("GET /health", s.health)
+	mux.HandleFunc("GET /pool-node/{path...}", s.servePoolNodeBundle)
+	mux.HandleFunc("GET /api/v1/pool-node/{path...}", s.servePoolNodeBundle)
+	mux.HandleFunc("GET /api/v1/pool-node-config", s.poolNodeConfig)
+	mux.HandleFunc("POST /api/v1/sandbox-challenges", s.createSandboxChallenge)
+	mux.HandleFunc("GET /api/v1/sandbox-challenges/{id}", s.getSandboxChallenge)
+	mux.HandleFunc("GET /api/v1/sandbox-vault/{provider}", s.getSandboxVaultCredential)
+	mux.HandleFunc("PUT /api/v1/sandbox-vault/{provider}", s.putSandboxVaultCredential)
 	mux.HandleFunc("POST /api/v1/auth/register", s.register)
 	mux.HandleFunc("POST /api/v1/auth/login", s.login)
 	mux.HandleFunc("POST /api/v1/relay-node-enrollments/claim", s.claimRelayNodeEnrollment)
@@ -701,8 +713,12 @@ type chatRequest struct {
 	SessionID      *string         `json:"sessionId"`
 	ConversationID *string         `json:"conversationId"`
 	ProjectID      *string         `json:"projectId"`
-	IdempotencyKey string          `json:"idempotencyKey"`
-	Metadata       json.RawMessage `json:"metadata"`
+	IdempotencyKey    string                         `json:"idempotencyKey"`
+	Metadata          json.RawMessage                `json:"metadata"`
+	ExecutionMode     string                         `json:"-"`
+	AllowedRuntimeIDs []string                       `json:"-"`
+	PreloadRepos      []store.IntegrationPreloadRepo `json:"-"`
+	RoutingKey        string                         `json:"-"`
 }
 
 const (

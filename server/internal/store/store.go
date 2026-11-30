@@ -1048,3 +1048,39 @@ func (s *Store) PendingDelegations(ctx context.Context, wid, sessionID string) (
 	}
 	return out, rows.Err()
 }
+
+// GetOrCreateServerSetting atomically inserts defaultValue if key does not
+// exist yet and returns the persisted value.
+func (s *Store) GetOrCreateServerSetting(ctx context.Context, key, defaultValue string) (string, error) {
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO server_settings (key, value)
+		VALUES ($1, $2)
+		ON CONFLICT (key) DO NOTHING
+	`, key, defaultValue); err != nil {
+		return "", err
+	}
+	var val string
+	if err := s.pool.QueryRow(ctx, `SELECT value FROM server_settings WHERE key = $1`, key).Scan(&val); err != nil {
+		return "", err
+	}
+	return val, nil
+}
+
+func (s *Store) UserSandboxCredential(ctx context.Context, openID, provider string) ([]byte, error) {
+	var ciphertext []byte
+	err := s.pool.QueryRow(ctx, `SELECT ciphertext FROM user_sandbox_credentials WHERE open_id = $1 AND provider = $2`, openID, provider).Scan(&ciphertext)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return ciphertext, err
+}
+
+func (s *Store) UpsertUserSandboxCredential(ctx context.Context, openID, provider string, ciphertext []byte) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO user_sandbox_credentials (open_id, provider, ciphertext, updated_at)
+		VALUES ($1, $2, $3, NOW())
+		ON CONFLICT (open_id, provider) DO UPDATE
+		SET ciphertext = EXCLUDED.ciphertext, updated_at = NOW()
+	`, openID, provider, ciphertext)
+	return err
+}

@@ -10,13 +10,16 @@ import (
 )
 
 type integrationInput struct {
-	Name          string  `json:"name"`
-	AppID         string  `json:"appId"`
-	AppSecret     string  `json:"appSecret"`
-	AgentID       string  `json:"agentId"`
-	ProjectID     *string `json:"projectId"`
-	Enabled       *bool   `json:"enabled"`
-	StreamReplies *bool   `json:"streamReplies"`
+	Name              string                         `json:"name"`
+	AppID             string                         `json:"appId"`
+	AppSecret         string                         `json:"appSecret"`
+	AgentID           string                         `json:"agentId"`
+	ProjectID         *string                        `json:"projectId"`
+	ExecutionMode     string                         `json:"executionMode"`
+	AllowedRuntimeIDs []string                       `json:"allowedRuntimeIds"`
+	PreloadRepos      []store.IntegrationPreloadRepo `json:"preloadRepos"`
+	Enabled           *bool                          `json:"enabled"`
+	StreamReplies     *bool                          `json:"streamReplies"`
 }
 
 func (s *Server) listIntegrations(w http.ResponseWriter, r *http.Request) {
@@ -36,10 +39,84 @@ func (s *Server) validateIntegrationInput(r *http.Request, input *integrationInp
 	if input.Name == "" || input.AppID == "" || input.AgentID == "" {
 		return nil, taskRequestError{Status: http.StatusBadRequest, Message: "name, appId, and agentId are required"}
 	}
-	if _, err := s.store.Agent(r.Context(), s.workspace(r), input.AgentID); err != nil {
+	agent, err := s.store.Agent(r.Context(), s.workspace(r), input.AgentID)
+	if err != nil {
 		return nil, err
 	}
-	if input.ProjectID != nil {
+	mode := strings.ToLower(strings.TrimSpace(input.ExecutionMode))
+	if mode == "" {
+		if existing != nil && existing.ExecutionMode != "" {
+			mode = existing.ExecutionMode
+		} else {
+			mode = "fixed"
+		}
+	}
+	if mode != "fixed" && mode != "pool" {
+		return nil, taskRequestError{Status: http.StatusBadRequest, Message: "executionMode must be 'fixed' or 'pool'."}
+	}
+	input.ExecutionMode = mode
+
+	if mode == "pool" {
+		seen := map[string]bool{}
+		cleaned := make([]string, 0, len(input.AllowedRuntimeIDs))
+		for _, id := range input.AllowedRuntimeIDs {
+			trimmed := strings.TrimSpace(id)
+			if trimmed == "" || seen[trimmed] {
+				continue
+			}
+			provider, providerErr := s.runtimeProvider(r.Context(), s.workspace(r), trimmed)
+			if providerErr != nil {
+				return nil, taskRequestError{Status: http.StatusBadRequest, Message: "Allowed execution Runtime must be assigned to this workspace."}
+			}
+			if provider != agent.RuntimeProvider {
+				return nil, taskRequestError{Status: http.StatusBadRequest, Message: "Allowed execution Runtime provider does not match the selected Agent."}
+			}
+			seen[trimmed] = true
+			cleaned = append(cleaned, trimmed)
+		}
+		if len(cleaned) == 0 {
+			return nil, taskRequestError{Status: http.StatusBadRequest, Message: "Multi-machine pool mode requires selecting at least one compatible Runtime."}
+		}
+		input.AllowedRuntimeIDs = cleaned
+
+		cleanedRepos := make([]store.IntegrationPreloadRepo, 0, len(input.PreloadRepos))
+		seenSubdirs := map[string]bool{}
+		for _, item := range input.PreloadRepos {
+			repo := normalizePreloadRepoPath(item.Repo)
+			branch := strings.TrimSpace(item.Branch)
+			subdir := strings.Trim(strings.TrimSpace(item.Subdir), "/")
+			if repo == "" {
+				continue
+			}
+			if strings.Contains(repo, "..") || strings.Contains(branch, "..") {
+				return nil, taskRequestError{Status: http.StatusBadRequest, Message: "Invalid preload repository or branch name."}
+			}
+			if subdir == "" {
+				parts := strings.Split(repo, "/")
+				base := parts[len(parts)-1]
+				if branch != "" {
+					subdir = base + "-" + strings.NewReplacer("/", "-", " ", "-").Replace(branch)
+				} else {
+					subdir = base
+				}
+			}
+			if strings.Contains(subdir, "..") || strings.HasPrefix(subdir, "/") || strings.Contains(subdir, "\\") {
+				return nil, taskRequestError{Status: http.StatusBadRequest, Message: "Preload repository subdir must be a relative path without '..'."}
+			}
+			if seenSubdirs[subdir] {
+				return nil, taskRequestError{Status: http.StatusBadRequest, Message: "Duplicate preload repository target directory: " + subdir}
+			}
+			seenSubdirs[subdir] = true
+			cleanedRepos = append(cleanedRepos, store.IntegrationPreloadRepo{Repo: repo, Branch: branch, Subdir: subdir})
+		}
+		input.PreloadRepos = cleanedRepos
+	} else {
+		input.AllowedRuntimeIDs = []string{}
+		input.PreloadRepos = []store.IntegrationPreloadRepo{}
+	}
+	if mode == "pool" {
+		input.ProjectID = nil
+	} else if input.ProjectID != nil {
 		projectID := strings.TrimSpace(*input.ProjectID)
 		input.ProjectID = nil
 		if projectID != "" {
@@ -57,6 +134,18 @@ func (s *Server) validateIntegrationInput(r *http.Request, input *integrationInp
 		return existing.EncryptedCredentials, nil
 	}
 	return s.encryptCredential(input.AppSecret)
+}
+
+func normalizePreloadRepoPath(raw string) string {
+	s := strings.TrimSpace(raw)
+	for _, prefix := range []string{"https://code.byted.org/", "http://code.byted.org/", "git@code.byted.org:", "code.byted.org/"} {
+		if strings.HasPrefix(s, prefix) {
+			s = strings.TrimPrefix(s, prefix)
+			break
+		}
+	}
+	s = strings.TrimSuffix(s, ".git")
+	return strings.Trim(s, "/")
 }
 
 func (s *Server) createFeishuIntegration(w http.ResponseWriter, r *http.Request) {
@@ -81,6 +170,7 @@ func (s *Server) createFeishuIntegration(w http.ResponseWriter, r *http.Request)
 	created, err := s.store.CreateWorkspaceIntegration(r.Context(), store.WorkspaceIntegration{
 		WorkspaceID: s.workspace(r), Provider: "feishu", Name: input.Name, ExternalAppID: input.AppID,
 		EncryptedCredentials: credentials, AgentID: input.AgentID, ProjectID: input.ProjectID,
+		ExecutionMode: input.ExecutionMode, AllowedRuntimeIDs: input.AllowedRuntimeIDs, PreloadRepos: input.PreloadRepos,
 		Enabled: enabled, Status: status, CreatedByUserID: userFromContext(r.Context()).ID,
 		StreamReplies: input.StreamReplies != nil && *input.StreamReplies,
 	})
@@ -114,9 +204,12 @@ func (s *Server) updateIntegration(w http.ResponseWriter, r *http.Request) {
 	if input.Enabled != nil {
 		enabled = *input.Enabled
 	}
-	bindingChanged := existing.ExternalAppID != input.AppID || existing.AgentID != input.AgentID
+	bindingChanged := existing.ExternalAppID != input.AppID || existing.AgentID != input.AgentID || existing.ExecutionMode != input.ExecutionMode
 	existing.Name, existing.ExternalAppID, existing.EncryptedCredentials = input.Name, input.AppID, credentials
 	existing.AgentID, existing.ProjectID, existing.Enabled = input.AgentID, input.ProjectID, enabled
+	existing.ExecutionMode = input.ExecutionMode
+	existing.AllowedRuntimeIDs = input.AllowedRuntimeIDs
+	existing.PreloadRepos = input.PreloadRepos
 	if input.StreamReplies != nil {
 		existing.StreamReplies = *input.StreamReplies
 	}

@@ -44,3 +44,6 @@ next-env.d.ts
 # Local Go workspace for developing Steer and Relay together
 /go.work
 /go.work.sum
+
+# Prebuilt pool-node distribution binaries and container tarballs
+/deploy/pool-node/dist/

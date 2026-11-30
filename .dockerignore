@@ -2,6 +2,7 @@
 .next
 .relay
 dist
+deploy/pool-node/dist
 node_modules
 .env
 .env.*

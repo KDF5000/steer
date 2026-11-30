@@ -226,10 +226,15 @@ func (s *Server) submitConversationTask(ctx context.Context, wid string, in chat
 	if title == "" {
 		title = attachments[0].Name
 	}
+	if in.ExecutionMode == "pool" {
+		// Multi-machine pool mode uses the Agent as a role template (Instructions,
+		// Skills, Provider) and routes execution across the configured machine pool.
+		agent.RuntimeID = nil
+	}
 	executionRuntimeID := agent.RuntimeID
 	var workspaceKey *string
 	if project != nil {
-		if project.WorkspaceKind == "local" {
+		if project.WorkspaceKind == "local" && in.ExecutionMode != "pool" {
 			resolved, resolveErr := s.projectAgentRuntime(ctx, executionWid, *project, agent)
 			if resolveErr != nil {
 				return submittedTask{}, false, resolveErr
@@ -241,7 +246,7 @@ func (s *Server) submitConversationTask(ctx context.Context, wid string, in chat
 		}
 	}
 	if executionRuntimeID == nil || strings.TrimSpace(*executionRuntimeID) == "" {
-		resolvedRuntimeID, resolveErr := s.firstWorkspaceRuntime(ctx, executionWid, agent.RuntimeProvider)
+		resolvedRuntimeID, resolveErr := s.selectWorkspaceRuntime(ctx, executionWid, agent.RuntimeProvider, in.AllowedRuntimeIDs, in.RoutingKey)
 		if resolveErr != nil {
 			return submittedTask{}, false, resolveErr
 		}
@@ -278,7 +283,7 @@ func (s *Server) submitConversationTask(ctx context.Context, wid string, in chat
 		}
 		executionRuntimeID = &resolved
 	}
-	if agent.RuntimeID != nil && executionRuntimeID != nil && *agent.RuntimeID != *executionRuntimeID {
+	if in.ExecutionMode != "pool" && agent.RuntimeID != nil && executionRuntimeID != nil && *agent.RuntimeID != *executionRuntimeID {
 		return submittedTask{}, false, taskRequestError{Status: http.StatusConflict, Message: "The selected Agent is fixed to a different Runtime. Fork the conversation to change execution location."}
 	}
 	if executionRuntimeID != nil {
@@ -388,12 +393,39 @@ func (s *Server) submitConversationTask(ctx context.Context, wid string, in chat
 	if source == "chat" {
 		relaySourceKind = "steer.chat"
 	}
+	sourceMetaMap := map[string]any{"steer_conversation_id": conversationID}
+	if strings.TrimSpace(in.ExecutionMode) != "" {
+		sourceMetaMap["execution_mode"] = strings.TrimSpace(in.ExecutionMode)
+	}
+	if len(in.PreloadRepos) > 0 {
+		sourceMetaMap["preload_repos"] = in.PreloadRepos
+	}
+	if len(in.Metadata) > 0 {
+		var incomingMeta map[string]any
+		if json.Unmarshal(in.Metadata, &incomingMeta) == nil {
+			if senderID, _ := incomingMeta["senderId"].(string); strings.TrimSpace(senderID) != "" {
+				sourceMetaMap["sender_id"] = senderID
+				if runTok := s.signSteerProxyRunToken(ctx, senderID, conversationID, 0); runTok != "" {
+					sourceMetaMap["relay_run_token"] = runTok
+				}
+			}
+		}
+	}
+	sourceMetaRaw, _ := json.Marshal(sourceMetaMap)
 	request := relay.Request{
 		TenantID: wid, ProjectID: value(session.ProjectID), SessionID: conversationID, AgentID: agent.ID,
 		IdempotencyKey: relayIdempotencyKey,
 		Runtime:        relay.RuntimeRequirement{ID: physicalRuntimeID, Provider: agent.RuntimeProvider, Model: model, ReasoningEffort: value(reasoningEffort)},
-		Source:         relay.Source{Kind: relaySourceKind, ExternalID: conversationID}, Input: input,
+		Source:         relay.Source{Kind: relaySourceKind, ExternalID: conversationID, Metadata: sourceMetaRaw}, Input: input,
 		Principal: relay.Principal{Type: "user", ID: firstNonEmpty(userFromContext(ctx).ID, "workspace:"+wid)},
+	}
+	if in.ExecutionMode == "pool" {
+		request.Instructions.Workspace = append(request.Instructions.Workspace, relay.InstructionFragment{
+			ID:      "steer-pool-context",
+			Version: "1",
+			Title:   "Container Execution Environment",
+			Content: buildPoolWorkspaceInstructions(in.PreloadRepos),
+		})
 	}
 	var childSession *store.Session
 	if delegated {

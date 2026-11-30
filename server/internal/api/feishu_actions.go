@@ -17,11 +17,18 @@ import (
 )
 
 type feishuCardContext struct {
-	ConversationID string `json:"conversationId"`
-	ProjectID      string `json:"projectId"`
-	RuntimeID      string `json:"runtimeId"`
-	AgentID        string `json:"agentId"`
-	TaskID         string `json:"taskId,omitempty"`
+	ConversationID    string `json:"conversationId"`
+	ProjectID         string `json:"projectId"`
+	RuntimeID         string `json:"runtimeId"`
+	AgentID           string `json:"agentId"`
+	TaskID            string `json:"taskId,omitempty"`
+	ChallengeID       string `json:"challengeId,omitempty"`
+	InitiatorOpenID   string `json:"initiatorOpenId,omitempty"`
+	ChallengeKind     string `json:"challengeKind,omitempty"`
+	ChallengeTitle    string `json:"challengeTitle,omitempty"`
+	ChallengeProvider string `json:"challengeProvider,omitempty"`
+	ChallengeSummary  string `json:"challengeSummary,omitempty"`
+	ChallengeAuthURL  string `json:"challengeAuthUrl,omitempty"`
 }
 
 func (m *integrationManager) feishuSelectionContext(ctx context.Context, integration store.WorkspaceIntegration, chatID, threadKey string) (store.IntegrationConversation, feishuCardContext, error) {
@@ -176,6 +183,41 @@ func (m *integrationManager) handleFeishuCardAction(ctx context.Context, integra
 	var snapshot feishuCardContext
 	if err := json.Unmarshal(card.Context, &snapshot); err != nil {
 		return err
+	}
+	if action == "approve_challenge" || action == "reject_challenge" {
+		if card.Kind != "challenge" || snapshot.ChallengeID == "" {
+			return fmt.Errorf("授权卡片操作无效")
+		}
+		if snapshot.InitiatorOpenID != "" && event.Operator.OpenID != snapshot.InitiatorOpenID {
+			return fmt.Errorf("仅任务发起人本人可以操作此授权卡片")
+		}
+		approved := action == "approve_challenge"
+		ch, resolveErr := m.server.challenges.Resolve(snapshot.ChallengeID, approved, event.Operator.OpenID)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		_, _ = m.server.store.ConsumeIntegrationCard(ctx, card.ID)
+		updated := feishuChallengeCard(
+			card.ID,
+			snapshot.ChallengeKind,
+			snapshot.ChallengeTitle,
+			snapshot.ChallengeProvider,
+			snapshot.ChallengeSummary,
+			snapshot.ChallengeAuthURL,
+			snapshot.InitiatorOpenID,
+			ch.Status,
+			ch.DecidedBy,
+		)
+		// Retry once on Feishu card patch rate-limit (230429); if patch still
+		// fails, do not report failure to the user because the approval decision
+		// has already been recorded and unblocked the waiting execution.
+		if patchErr := patchFeishuCard(ctx, client, card.MessageID, updated); patchErr != nil {
+			if strings.Contains(patchErr.Error(), "230429") {
+				time.Sleep(800 * time.Millisecond)
+				_ = patchFeishuCard(ctx, client, card.MessageID, updated)
+			}
+		}
+		return nil
 	}
 	if action == "cancel_task" {
 		if card.Kind != "task" || snapshot.TaskID == "" {

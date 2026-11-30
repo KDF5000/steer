@@ -838,7 +838,18 @@ func (m *integrationManager) processMessage(ctx context.Context, integration sto
 			return
 		}
 	}
-	request := chatRequest{AgentID: integration.AgentID, Prompt: prompt, ProjectID: selectedProjectID, Model: conversation.ModelOverride, ReasoningEffort: conversation.ReasoningEffort, IdempotencyKey: "feishu:" + eventID}
+	request := chatRequest{
+		AgentID:           integration.AgentID,
+		Prompt:            prompt,
+		ProjectID:         selectedProjectID,
+		Model:             conversation.ModelOverride,
+		ReasoningEffort:   conversation.ReasoningEffort,
+		IdempotencyKey:    "feishu:" + eventID,
+		ExecutionMode:     integration.ExecutionMode,
+		AllowedRuntimeIDs: integration.AllowedRuntimeIDs,
+		PreloadRepos:      integration.PreloadRepos,
+		RoutingKey:        msg.UserID,
+	}
 	if conversationErr == nil && conversation.ConversationID != "" {
 		request.SessionID = &conversation.ConversationID
 	}

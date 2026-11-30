@@ -32,6 +32,138 @@ func feishuCallback(action, token string) []feishuElement {
 	return []feishuElement{{"type": "callback", "value": feishuElement{"action": action, "card_id": token}}}
 }
 
+func feishuChallengeCard(token, kind, title, provider, summary, authURL, initiatorOpenID, status, decidedBy string) string {
+	if title == "" {
+		if kind == "url" {
+			title = "需要身份授权"
+		} else {
+			title = "高危操作审批"
+		}
+	}
+	template := "orange"
+	subtitle := "需要发起人确认后才能继续执行"
+	if kind == "url" {
+		template = "wathet"
+		subtitle = "需要发起人完成身份认证"
+	}
+	if status == "approved" {
+		template = "green"
+		subtitle = "已通过"
+	} else if status == "rejected" {
+		template = "red"
+		subtitle = "已拒绝"
+	} else if status == "expired" {
+		template = "grey"
+		subtitle = "已超时"
+	}
+
+	var md strings.Builder
+	if kind == "url" {
+		md.WriteString(summary)
+	} else {
+		fmt.Fprintf(&md, "```\n%s\n```", summary)
+	}
+
+	var metaParts []string
+	if provider != "" {
+		metaParts = append(metaParts, fmt.Sprintf("提供方：`%s`", provider))
+	}
+	if initiatorOpenID != "" {
+		metaParts = append(metaParts, fmt.Sprintf("发起人：<at id=%s></at>", initiatorOpenID))
+	}
+	metaParts = append(metaParts, "仅本人可操作")
+
+	elements := []feishuElement{
+		feishuMarkdown(md.String()),
+		feishuMarkdown("<font color='grey'>" + strings.Join(metaParts, "  ·  ") + "</font>"),
+	}
+
+	buttonRow := func(btns ...feishuElement) feishuElement {
+		cols := make([]feishuElement, 0, len(btns))
+		for _, btn := range btns {
+			cols = append(cols, feishuElement{
+				"tag":            "column",
+				"width":          "auto",
+				"vertical_align": "center",
+				"elements":       []feishuElement{btn},
+			})
+		}
+		return feishuElement{
+			"tag":                "column_set",
+			"flex_mode":          "none",
+			"horizontal_spacing": "8px",
+			"columns":            cols,
+		}
+	}
+
+	switch status {
+	case "approved":
+		elements = append(elements, feishuElement{"tag": "hr"}, feishuMarkdown("✅ **已批准并继续执行**"))
+	case "rejected":
+		elements = append(elements, feishuElement{"tag": "hr"}, feishuMarkdown("❌ **已拒绝**"))
+	case "expired":
+		elements = append(elements, feishuElement{"tag": "hr"}, feishuMarkdown("⏱️ **已超时取消**"))
+	default:
+		elements = append(elements, feishuElement{"tag": "hr"})
+		if kind == "url" && authURL != "" {
+			openBtn := feishuElement{
+				"tag":  "button",
+				"text": feishuText("1. 前往授权"),
+				"type": "primary_filled",
+				"size": "medium",
+				"behaviors": []feishuElement{{
+					"type":        "open_url",
+					"default_url": authURL,
+				}},
+			}
+			doneBtn := feishuElement{
+				"tag":       "button",
+				"text":      feishuText("2. 已完成授权"),
+				"type":      "primary",
+				"size":      "medium",
+				"behaviors": feishuCallback("approve_challenge", token),
+			}
+			cancelBtn := feishuElement{
+				"tag":       "button",
+				"text":      feishuText("取消"),
+				"type":      "default",
+				"size":      "medium",
+				"behaviors": feishuCallback("reject_challenge", token),
+			}
+			elements = append(elements, buttonRow(openBtn, doneBtn, cancelBtn))
+		} else {
+			approveBtn := feishuElement{
+				"tag":       "button",
+				"text":      feishuText("批准执行"),
+				"type":      "primary_filled",
+				"size":      "medium",
+				"behaviors": feishuCallback("approve_challenge", token),
+			}
+			rejectBtn := feishuElement{
+				"tag":       "button",
+				"text":      feishuText("拒绝"),
+				"type":      "danger",
+				"size":      "medium",
+				"behaviors": feishuCallback("reject_challenge", token),
+			}
+			elements = append(elements, buttonRow(approveBtn, rejectBtn))
+		}
+	}
+
+	card := feishuElement{
+		"schema": "2.0",
+		"config": feishuElement{"update_multi": true, "enable_forward_interaction": false},
+		"header": feishuElement{
+			"title":    feishuText(title),
+			"subtitle": feishuText(subtitle),
+			"template": template,
+		},
+		"body": feishuElement{"elements": elements, "vertical_spacing": "10px"},
+	}
+	encoded, _ := json.Marshal(card)
+	return string(encoded)
+}
+
 func feishuButton(label, action, token string) feishuElement {
 	return feishuElement{"tag": "button", "text": feishuText(label), "type": "default", "size": "small", "behaviors": feishuCallback(action, token)}
 }
