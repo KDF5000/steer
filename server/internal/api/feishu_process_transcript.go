@@ -13,16 +13,32 @@ import (
 func feishuProcessTranscript(process feishuProcess) []feishuElement {
 	var elements []feishuElement
 	var actions []*feishuActivity
+	lastReasoning := ""
 	flush := func() {
 		if len(actions) == 0 {
 			return
 		}
-		var completed, active []*feishuActivity
+		var completed []*feishuActivity
+		completedKeys := map[string]bool{}
 		for _, action := range actions {
 			if action.Status == "completed" || action.Status == "succeeded" || action.Status == "failed" || action.Status == "cancelled" {
 				completed = append(completed, action)
-			} else {
-				active = append(active, action)
+				lbl, det := feishuActivityIntent(action)
+				completedKeys[lbl+":"+det] = true
+			}
+		}
+		// Match Web UI compactProcessActivities: keep only the latest still-active
+		// action whose (label, detail) has not already completed.
+		var latestActive *feishuActivity
+		for i := len(actions) - 1; i >= 0; i-- {
+			action := actions[i]
+			if action.Status == "completed" || action.Status == "succeeded" || action.Status == "failed" || action.Status == "cancelled" {
+				continue
+			}
+			lbl, det := feishuActivityIntent(action)
+			if !completedKeys[lbl+":"+det] {
+				latestActive = action
+				break
 			}
 		}
 		if len(completed) > 0 {
@@ -37,17 +53,18 @@ func feishuProcessTranscript(process feishuProcess) []feishuElement {
 			groupID := sha256.Sum256([]byte(completed[0].ID))
 			elements = append(elements, feishuElement{"tag": "collapsible_panel", "element_id": fmt.Sprintf("tools_%x", groupID[:6]), "expanded": false,
 				"header":   feishuElement{"title": feishuText(feishuActionGroupLabel(completed)), "icon": feishuElement{"tag": "standard_icon", "token": "right-small-ccm_outlined", "size": "16px 16px"}, "icon_position": "follow_text", "icon_expanded_angle": 90},
-				"elements": details, "vertical_spacing": "8px", "padding": "4px 0px",
+				"elements": details, "vertical_spacing": "4px", "padding": "4px 8px",
 			})
 		}
-		for _, action := range active {
-			elements = append(elements, feishuToolDetailElement(action))
+		if latestActive != nil {
+			elements = append(elements, feishuToolDetailElement(latestActive))
 		}
 		actions = nil
 	}
 	for _, item := range process.Items {
 		if item.Tool {
 			actions = append(actions, item)
+			lastReasoning = ""
 			continue
 		}
 		// Empty started messages do not interrupt a continuous tool group.
@@ -56,14 +73,20 @@ func feishuProcessTranscript(process feishuProcess) []feishuElement {
 		}
 		flush()
 		if item.Type == "reasoning" {
-			elements = append(elements, feishuMarkdown(feishuReasoningDescription(item.Text)))
+			desc := feishuReasoningDescription(item.Text)
+			if desc == lastReasoning {
+				continue
+			}
+			lastReasoning = desc
+			elements = append(elements, feishuMarkdown("<font color='grey'>"+desc+"</font>"))
 		} else {
+			lastReasoning = ""
 			elements = append(elements, feishuMarkdown(feishuTranscriptText(item.Text, 3000)))
 		}
 	}
 	flush()
 	if len(elements) == 0 {
-		return []feishuElement{feishuMarkdown("Agent 正在执行，暂时还没有新的操作。")}
+		return []feishuElement{feishuMarkdown("<font color='grey'>Agent 正在执行，暂时还没有新的操作。</font>")}
 	}
 	// Bound the serialized components, preserving whole messages and groups.
 	for len(elements) > 1 {
@@ -78,21 +101,25 @@ func feishuProcessTranscript(process feishuProcess) []feishuElement {
 
 func feishuToolDetailElement(action *feishuActivity) feishuElement {
 	label, detail := feishuActivityIntent(action)
+	prefix := "✓"
 	switch action.Status {
 	case "running":
+		prefix = "⏳"
 		label = "正在" + label
 	case "failed":
+		prefix = "✕"
 		label += " · 失败"
 	case "cancelled":
+		prefix = "−"
 		label += " · 已取消"
 	}
-	text := "**" + label + "**"
-	if detail = feishuActivityExcerpt(detail, 160); detail != "" {
-		text += "\n`" + strings.ReplaceAll(detail, "`", "'") + "`"
+	text := prefix + " **" + label + "**"
+	if detail = feishuActivityExcerpt(detail, 100); detail != "" {
+		text += "  <font color='grey'>`" + strings.ReplaceAll(detail, "`", "'") + "`</font>"
 	}
 	if action.Status == "failed" {
 		if message := feishuErrorExcerpt(action.Output); message != "" {
-			text += "\n错误：" + message
+			text += "\n<font color='red'>错误：" + message + "</font>"
 		}
 	}
 	return feishuMarkdown(text)
@@ -141,7 +168,7 @@ func feishuActionGroupLabel(actions []*feishuActivity) string {
 	return strings.Join(parts, " · ")
 }
 
-// Keep these descriptions aligned with reasoningSummary in app/fusion/page.tsx.
+// Keep these descriptions aligned with reasoningSummary in app/fusion/page.tsx (localized to Chinese for Feishu cards).
 func feishuReasoningDescription(text string) string {
 	text = strings.ToLower(strings.Join(strings.Fields(text), " "))
 	conclusion := []rune(text)
@@ -149,18 +176,18 @@ func feishuReasoningDescription(text string) string {
 		conclusion = conclusion[len(conclusion)-360:]
 	}
 	if feishuFinalResponseSignal.MatchString(string(conclusion)) {
-		return "Preparing the final response."
+		return "正在整理最终回复…"
 	}
 	for _, rule := range []struct {
 		words       []string
 		description string
 	}{
-		{[]string{"test", "build", "lint", "typecheck", "verif"}, "Checking build, test, and verification status."},
-		{[]string{"relay", "runtime", "event", "stream"}, "Reviewing the Relay execution path and Runtime events."},
-		{[]string{"database", "store", "data flow", "migration", "postgres"}, "Tracing the application data flow and persistence layer."},
-		{[]string{"ui", "frontend", "page", "component", "css", "layout"}, "Reviewing the relevant interface implementation."},
-		{[]string{"project structure", "codebase", "architecture", "key files", "repository"}, "Reviewing the project structure and key files."},
-		{[]string{"read", "file", "directory", "folder"}, "Inspecting relevant files and directories."},
+		{[]string{"test", "build", "lint", "typecheck", "verif"}, "正在检查构建与测试状态…"},
+		{[]string{"relay", "runtime", "event", "stream"}, "正在分析 Relay 执行链路与事件流…"},
+		{[]string{"database", "store", "data flow", "migration", "postgres"}, "正在追踪数据流与存储层…"},
+		{[]string{"ui", "frontend", "page", "component", "css", "layout"}, "正在查看前端界面实现…"},
+		{[]string{"project structure", "codebase", "architecture", "key files", "repository"}, "正在了解项目结构与关键文件…"},
+		{[]string{"read", "file", "directory", "folder"}, "正在查看相关文件与目录…"},
 	} {
 		for _, word := range rule.words {
 			if strings.Contains(text, word) {
@@ -168,7 +195,7 @@ func feishuReasoningDescription(text string) string {
 			}
 		}
 	}
-	return "Working through the next step."
+	return "正在推进下一步…"
 }
 
 var feishuFinalResponseSignal = regexp.MustCompile(`(?:i (?:already )?have enough (?:info|information|context)|(?:let me|i(?:'ll| will)|ready to) (?:now )?(?:give|provide|write|compose|respond|answer|summarize)|(?:final|concise|complete|detailed) (?:answer|response|reply|summary|introduction)|(?:准备|开始)(?:给出|输出|回复|回答|总结)|最终(?:回答|答复|回复|总结))`)

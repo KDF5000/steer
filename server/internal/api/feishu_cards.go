@@ -602,7 +602,21 @@ func feishuExecutionCard(status string, events []relay.Event, answer, token stri
 	if terminal(relay.RunStatus(status)) {
 		title = "任务" + feishuStatusText(status)
 	}
-	panel := feishuElement{"tag": "collapsible_panel", "element_id": "execution_process", "expanded": false, "header": feishuElement{"title": feishuText(title), "width": "auto_when_fold", "icon": feishuElement{"tag": "standard_icon", "token": "right-small-ccm_outlined", "size": "16px 16px"}, "icon_position": "follow_text", "icon_expanded_angle": 90}, "elements": feishuProcessTranscript(process)}
+	panel := feishuElement{
+		"tag":              "collapsible_panel",
+		"element_id":       "execution_process",
+		"expanded":         false,
+		"vertical_spacing": "6px",
+		"padding":          "6px 8px",
+		"header": feishuElement{
+			"title":               feishuText(title),
+			"width":               "fill",
+			"icon":                feishuElement{"tag": "standard_icon", "token": "right-small-ccm_outlined", "size": "16px 16px"},
+			"icon_position":       "follow_text",
+			"icon_expanded_angle": 90,
+		},
+		"elements": feishuProcessTranscript(process),
+	}
 	elements := []feishuElement{panel}
 	if !terminal(relay.RunStatus(status)) && token != "" {
 		cancel := feishuButton("", "cancel_task", token)
@@ -610,10 +624,10 @@ func feishuExecutionCard(status string, events []relay.Event, answer, token stri
 		cancel["type"] = "text"
 		cancel["icon"] = feishuElement{"tag": "standard_icon", "token": "stop_outlined"}
 		cancel["hover_tips"] = feishuText("停止这一次任务，保留会话记录")
-		// Public collapsible panels have no hover button area. Use documented
-		// columns for an adjacent icon instead of a separate full-width action.
-		elements = []feishuElement{{"tag": "column_set", "flex_mode": "none", "horizontal_spacing": "4px", "horizontal_align": "left", "columns": []feishuElement{
-			{"tag": "column", "width": "auto", "vertical_align": "top", "elements": []feishuElement{panel}},
+		// Keep the collapsible panel weighted so the stop icon stays pinned cleanly
+		// at the top-right corner rather than floating mid-row when expanded.
+		elements = []feishuElement{{"tag": "column_set", "flex_mode": "none", "horizontal_spacing": "8px", "horizontal_align": "left", "columns": []feishuElement{
+			{"tag": "column", "width": "weighted", "weight": 1, "vertical_align": "top", "elements": []feishuElement{panel}},
 			{"tag": "column", "width": "auto", "vertical_align": "top", "elements": []feishuElement{cancel}},
 		}}}
 	}

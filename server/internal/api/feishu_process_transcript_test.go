@@ -30,7 +30,7 @@ func TestFeishuTranscriptKeepsMessagesAndGroupsInterveningTools(t *testing.T) {
 	if strings.Contains(feishuRecord(feishuRecord(group["header"])["title"])["content"].(string), "rg") {
 		t.Fatal("tool details leaked into group heading")
 	}
-	if items[2]["content"] != "Inspecting relevant files and directories." {
+	if items[2]["content"] != "<font color='grey'>正在查看相关文件与目录…</font>" {
 		t.Fatalf("reasoning differs from Web status: %v", items[2])
 	}
 	if feishuRecord(feishuRecord(items[3]["header"])["title"])["content"] != "执行了 1 条命令 · 修改了文件" {
@@ -55,12 +55,12 @@ func TestFeishuToolGroupStaysStableAsActionsFinish(t *testing.T) {
 
 func TestFeishuReasoningDescriptionMatchesWebCategories(t *testing.T) {
 	for _, test := range []struct{ input, want string }{
-		{"Ready to provide a final answer", "Preparing the final response."},
-		{"Inspect the build and test results", "Checking build, test, and verification status."},
-		{"Check relay events", "Reviewing the Relay execution path and Runtime events."},
-		{"Inspect PostgreSQL migration", "Tracing the application data flow and persistence layer."},
-		{"Inspect frontend components", "Reviewing the relevant interface implementation."},
-		{"Review the repository architecture", "Reviewing the project structure and key files."},
+		{"Ready to provide a final answer", "正在整理最终回复…"},
+		{"Inspect the build and test results", "正在检查构建与测试状态…"},
+		{"Check relay events", "正在分析 Relay 执行链路与事件流…"},
+		{"Inspect PostgreSQL migration", "正在追踪数据流与存储层…"},
+		{"Inspect frontend components", "正在查看前端界面实现…"},
+		{"Review the repository architecture", "正在了解项目结构与关键文件…"},
 	} {
 		if got := feishuReasoningDescription(test.input); got != test.want {
 			t.Fatalf("%q: got %q, want %q", test.input, got, test.want)
@@ -68,13 +68,13 @@ func TestFeishuReasoningDescriptionMatchesWebCategories(t *testing.T) {
 	}
 }
 
-func TestFeishuToolDetailsUseSeparateLinesWithoutCompletionNoise(t *testing.T) {
+func TestFeishuToolDetailsUseCompactSingleLineWithoutCompletionNoise(t *testing.T) {
 	row := feishuToolDetailElement(&feishuActivity{Type: "commandexecution", Tool: true, Title: "go test ./...", Status: "completed"})
-	if row["content"] != "**运行测试**\n`go test ./...`" {
+	if row["content"] != "✓ **运行测试**  <font color='grey'>`go test ./...`</font>" {
 		t.Fatalf("tool row = %v", row)
 	}
 	row = feishuToolDetailElement(&feishuActivity{Type: "commandexecution", Tool: true, Title: "go test ./...", Status: "failed", Output: "setup logs\nerror: test assertion failed\nstack trace"})
-	if got := row["content"].(string); !strings.Contains(got, "\n错误：error:") || strings.Contains(got, "stack trace") {
+	if got := row["content"].(string); !strings.Contains(got, "错误：error:") || strings.Contains(got, "stack trace") {
 		t.Fatalf("error row = %s", got)
 	}
 }
