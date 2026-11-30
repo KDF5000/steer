@@ -121,6 +121,88 @@ func rendezvousScore(routingKey, runtimeID string) uint64 {
 	return binary.BigEndian.Uint64(sum[:8])
 }
 
+func poolRuntimeHealthy(nodes []controlplane.Node, runtimeID, provider string, allowedRuntimeIDs []string) bool {
+	runtimeID = strings.TrimSpace(runtimeID)
+	if runtimeID == "" {
+		return false
+	}
+	allowedSet := make(map[string]bool, len(allowedRuntimeIDs))
+	for _, id := range allowedRuntimeIDs {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			allowedSet[trimmed] = true
+		}
+	}
+	if len(allowedSet) > 0 && !allowedSet[runtimeID] {
+		return false
+	}
+	for _, node := range nodes {
+		online := node.State == "" || strings.EqualFold(node.State, controlplane.NodeOnline)
+		if !online {
+			continue
+		}
+		for _, rt := range node.Runtimes {
+			if rt.ID != runtimeID || rt.Provider != provider {
+				continue
+			}
+			rtHealthy := rt.State == "" || strings.EqualFold(rt.State, "healthy")
+			if rtHealthy {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func nodeDisplayNameForRuntime(nodes []controlplane.Node, runtimeID string) string {
+	for _, node := range nodes {
+		for _, rt := range node.Runtimes {
+			if rt.ID == runtimeID {
+				if name := strings.TrimSpace(node.Labels["hostname"]); name != "" {
+					return name
+				}
+				return node.ID
+			}
+		}
+	}
+	return runtimeNodeID(runtimeID)
+}
+
+// resolvePoolSessionRuntime keeps an existing Pool session on its pinned node
+// when that node is still online, healthy, and allowed; otherwise it fails over
+// to another healthy Pool node and returns a concise user-facing notice.
+func (s *Server) resolvePoolSessionRuntime(ctx context.Context, workspaceID, existingRuntimeID, provider string, allowedRuntimeIDs []string, routingKey string) (string, string, error) {
+	nodes, err := s.workspaceNodes(ctx, workspaceID)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve execution Runtime: %w", err)
+	}
+	nextRuntimeID, failedOver, err := failOverPoolRuntimeFromNodes(nodes, existingRuntimeID, provider, allowedRuntimeIDs, routingKey)
+	if err != nil || !failedOver {
+		return nextRuntimeID, "", err
+	}
+	newNodeName := nodeDisplayNameForRuntime(nodes, nextRuntimeID)
+	if s.store != nil {
+		if rn, rnErr := s.store.RelayNodeByID(ctx, runtimeNodeID(nextRuntimeID)); rnErr == nil && strings.TrimSpace(rn.Name) != "" {
+			newNodeName = strings.TrimSpace(rn.Name)
+		}
+	}
+	notice := fmt.Sprintf("ℹ️ 原执行节点暂不可用，已自动切换至 %s 并恢复历史对话（原工作区未保存的本地临时文件不会保留）。", newNodeName)
+	return nextRuntimeID, notice, nil
+}
+
+func failOverPoolRuntimeFromNodes(nodes []controlplane.Node, existingRuntimeID, provider string, allowedRuntimeIDs []string, routingKey string) (string, bool, error) {
+	if poolRuntimeHealthy(nodes, existingRuntimeID, provider, allowedRuntimeIDs) {
+		return existingRuntimeID, false, nil
+	}
+	nextRuntimeID, err := pickRuntimeFromNodes(nodes, provider, allowedRuntimeIDs, routingKey)
+	if err != nil {
+		return "", false, err
+	}
+	if nextRuntimeID == existingRuntimeID {
+		return existingRuntimeID, false, nil
+	}
+	return nextRuntimeID, true, nil
+}
+
 // resolveSteerProxyHMACSecret returns the shared HMAC secret used to sign
 // steer-proxy run tokens. If STEER_PROXY_HMAC_SECRET is set in the environment
 // it takes precedence; otherwise a 32-byte random hex secret is auto-generated

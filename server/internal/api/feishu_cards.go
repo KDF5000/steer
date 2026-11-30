@@ -593,7 +593,11 @@ func feishuLimit(text string, limit int) string {
 	return text + "\n…（已截断）"
 }
 
-func feishuExecutionCard(status string, events []relay.Event, answer, token string) string {
+func feishuExecutionCard(status string, events []relay.Event, answer, token string, notices ...string) string {
+	noticeText := ""
+	if len(notices) > 0 {
+		noticeText = strings.TrimSpace(notices[0])
+	}
 	process := feishuRuntimeProcess(events)
 	title := feishuLimit(strings.Join(strings.Fields(process.Activity), " "), 160)
 	if status == "queued" || status == "pending" {
@@ -630,6 +634,11 @@ func feishuExecutionCard(status string, events []relay.Event, answer, token stri
 			{"tag": "column", "width": "weighted", "weight": 1, "vertical_align": "top", "elements": []feishuElement{panel}},
 			{"tag": "column", "width": "auto", "vertical_align": "top", "elements": []feishuElement{cancel}},
 		}}}
+	}
+	if noticeText != "" {
+		noticeElem := feishuMarkdown("<font color='grey'>" + noticeText + "</font>")
+		noticeElem["element_id"] = "failover_notice"
+		elements = append(elements, noticeElem)
 	}
 	if answer != "" {
 		response := feishuMarkdown(feishuLimit(answer, 12<<10))

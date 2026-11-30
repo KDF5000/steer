@@ -19,6 +19,7 @@ type submittedTask struct {
 	Run               relay.Run
 	User              store.Message
 	Assistant         store.Message
+	FailoverNotice    string
 }
 
 type taskRequestError struct {
@@ -266,6 +267,7 @@ func (s *Server) submitConversationTask(ctx context.Context, wid string, in chat
 		}
 		project = &selected
 	}
+	var failoverNotice string
 	if project != nil && project.WorkspaceKind == "local" {
 		resolved, resolveErr := s.projectAgentRuntime(ctx, executionWid, *project, agent)
 		if resolveErr != nil {
@@ -274,14 +276,27 @@ func (s *Server) submitConversationTask(ctx context.Context, wid string, in chat
 		executionRuntimeID = &resolved
 	} else if session.ExecutionRuntimeID != nil && strings.TrimSpace(*session.ExecutionRuntimeID) != "" {
 		physical, resolveErr := s.physicalRuntimeID(ctx, executionWid, *session.ExecutionRuntimeID)
-		if resolveErr != nil {
-			return submittedTask{}, false, resolveErr
+		if in.ExecutionMode == "pool" {
+			existingPhysical := physical
+			if resolveErr != nil {
+				existingPhysical = *session.ExecutionRuntimeID
+			}
+			nextRuntimeID, notice, poolErr := s.resolvePoolSessionRuntime(ctx, executionWid, existingPhysical, agent.RuntimeProvider, in.AllowedRuntimeIDs, in.RoutingKey)
+			if poolErr != nil {
+				return submittedTask{}, false, poolErr
+			}
+			executionRuntimeID = &nextRuntimeID
+			failoverNotice = notice
+		} else {
+			if resolveErr != nil {
+				return submittedTask{}, false, resolveErr
+			}
+			resolved, resolveErr := s.agentRuntimeOnNode(ctx, executionWid, runtimeNodeID(physical), agent)
+			if resolveErr != nil {
+				return submittedTask{}, false, resolveErr
+			}
+			executionRuntimeID = &resolved
 		}
-		resolved, resolveErr := s.agentRuntimeOnNode(ctx, executionWid, runtimeNodeID(physical), agent)
-		if resolveErr != nil {
-			return submittedTask{}, false, resolveErr
-		}
-		executionRuntimeID = &resolved
 	}
 	if in.ExecutionMode != "pool" && agent.RuntimeID != nil && executionRuntimeID != nil && *agent.RuntimeID != *executionRuntimeID {
 		return submittedTask{}, false, taskRequestError{Status: http.StatusConflict, Message: "The selected Agent is fixed to a different Runtime. Fork the conversation to change execution location."}
@@ -549,7 +564,7 @@ func (s *Server) submitConversationTask(ctx context.Context, wid string, in chat
 	if err != nil {
 		return submittedTask{}, false, err
 	}
-	result := submittedTask{Task: task, Run: run, User: user, Assistant: assistant}
+	result := submittedTask{Task: task, Run: run, User: user, Assistant: assistant, FailoverNotice: failoverNotice}
 	if childSession != nil {
 		child, err := s.store.Session(ctx, wid, childSession.ID)
 		if err != nil {

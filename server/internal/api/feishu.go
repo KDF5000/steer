@@ -596,7 +596,7 @@ func (m *integrationManager) streamFeishuTaskStatus(ctx context.Context, integra
 	if err != nil {
 		return err
 	}
-	reply, err := m.startFeishuTaskCard(ctx, integration, apiClient, bot, msg, task, threadKey, projection)
+	reply, err := m.startFeishuTaskCard(ctx, integration, apiClient, bot, msg, task, threadKey, projection, "")
 	if err != nil {
 		return err
 	}
@@ -863,7 +863,7 @@ func (m *integrationManager) processMessage(ctx context.Context, integration sto
 	_ = m.server.store.UpdateIntegrationEvent(context.Background(), integration.ID, eventID, "running", &taskID, nil)
 	_ = m.server.store.SaveIntegrationConversation(context.Background(), store.IntegrationConversation{IntegrationID: integration.ID, ChatID: msg.ChatID, ThreadKey: threadKey, ConversationID: result.Task.ConversationID, ActiveTaskID: &taskID, ProjectID: selectedProjectID})
 
-	if err := m.watchFeishuTask(ctx, integration, apiClient, bot, msg, result.Task, eventID, threadKey); err != nil {
+	if err := m.watchFeishuTask(ctx, integration, apiClient, bot, msg, result.Task, eventID, threadKey, result.FailoverNotice); err != nil {
 		fail(err)
 	}
 }

@@ -80,3 +80,34 @@ func TestSignSteerProxyRunToken(t *testing.T) {
 		t.Fatal("expected non-empty HMAC token")
 	}
 }
+
+func TestFailOverPoolRuntimeFromNodes(t *testing.T) {
+	n1 := makeTestNode("pool-1", controlplane.NodeOnline, 2, 0, "pool-1/trae", "trae")
+	n1.Labels = map[string]string{"hostname": "n31-144-137"}
+	n2 := makeTestNode("pool-2", controlplane.NodeOnline, 2, 0, "pool-2/trae", "trae")
+	n2.Labels = map[string]string{"hostname": "n146-074-012"}
+	allowed := []string{"pool-1/trae", "pool-2/trae"}
+
+	// 1. Existing node is healthy and allowed -> stay on same node with no failover.
+	got, failedOver, err := failOverPoolRuntimeFromNodes([]controlplane.Node{n1, n2}, "pool-1/trae", "trae", allowed, "ou_alice")
+	if err != nil || got != "pool-1/trae" || failedOver {
+		t.Fatalf("expected stay on pool-1/trae without failover, got rt=%q failedOver=%v err=%v", got, failedOver, err)
+	}
+
+	// 2. Existing node goes offline -> fail over to pool-2/trae.
+	n1Offline := n1
+	n1Offline.State = controlplane.NodeOffline
+	got, failedOver, err = failOverPoolRuntimeFromNodes([]controlplane.Node{n1Offline, n2}, "pool-1/trae", "trae", allowed, "ou_alice")
+	if err != nil || got != "pool-2/trae" || !failedOver {
+		t.Fatalf("expected failover to pool-2/trae, got rt=%q failedOver=%v err=%v", got, failedOver, err)
+	}
+	if name := nodeDisplayNameForRuntime([]controlplane.Node{n1Offline, n2}, got); name != "n146-074-012" {
+		t.Fatalf("expected display name n146-074-012, got %q", name)
+	}
+
+	// 3. Existing node removed from pool whitelist -> fail over to allowed healthy node.
+	got, failedOver, err = failOverPoolRuntimeFromNodes([]controlplane.Node{n1, n2}, "pool-1/trae", "trae", []string{"pool-2/trae"}, "ou_alice")
+	if err != nil || got != "pool-2/trae" || !failedOver {
+		t.Fatalf("expected failover when removed from whitelist, got rt=%q failedOver=%v err=%v", got, failedOver, err)
+	}
+}
