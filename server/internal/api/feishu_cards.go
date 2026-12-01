@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/KDF5000/relay"
@@ -607,11 +608,67 @@ func feishuLimit(text string, limit int) string {
 	return text + "\n…（已截断）"
 }
 
+func feishuRunDuration(run relay.Run, now time.Time) time.Duration {
+	var start time.Time
+	if run.StartedAt != nil && !run.StartedAt.IsZero() {
+		start = *run.StartedAt
+	} else if !run.CreatedAt.IsZero() {
+		start = run.CreatedAt
+	} else {
+		return 0
+	}
+	end := now
+	if terminal(run.Status) {
+		if run.CompletedAt != nil && !run.CompletedAt.IsZero() {
+			end = *run.CompletedAt
+		} else if run.CancelledAt != nil && !run.CancelledAt.IsZero() {
+			end = *run.CancelledAt
+		}
+	}
+	d := end.Sub(start)
+	if d < 0 {
+		return 0
+	}
+	return d
+}
+
+func feishuFormatDuration(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	sec := int(d.Round(time.Second) / time.Second)
+	if sec < 1 {
+		return "<1s"
+	}
+	if sec < 60 {
+		return fmt.Sprintf("%ds", sec)
+	}
+	min := sec / 60
+	remSec := sec % 60
+	if min < 60 {
+		if remSec == 0 {
+			return fmt.Sprintf("%dm", min)
+		}
+		return fmt.Sprintf("%dm %ds", min, remSec)
+	}
+	hr := min / 60
+	remMin := min % 60
+	if remMin == 0 {
+		return fmt.Sprintf("%dh", hr)
+	}
+	return fmt.Sprintf("%dh %dm", hr, remMin)
+}
+
 func feishuExecutionCard(status string, events []relay.Event, answer, token string, notices ...string) string {
 	noticeText := ""
 	if len(notices) > 0 {
 		noticeText = strings.TrimSpace(notices[0])
 	}
+	return feishuExecutionCardWithDuration(status, events, answer, token, noticeText, 0)
+}
+
+func feishuExecutionCardWithDuration(status string, events []relay.Event, answer, token, noticeText string, elapsed time.Duration) string {
+	noticeText = strings.TrimSpace(noticeText)
 	process := feishuRuntimeProcess(events)
 	title := feishuLimit(strings.Join(strings.Fields(process.Activity), " "), 160)
 	if status == "queued" || status == "pending" {
@@ -619,6 +676,9 @@ func feishuExecutionCard(status string, events []relay.Event, answer, token stri
 	}
 	if terminal(relay.RunStatus(status)) {
 		title = "任务" + feishuStatusText(status)
+	}
+	if dur := feishuFormatDuration(elapsed); dur != "" {
+		title += " · " + dur
 	}
 	panel := feishuElement{
 		"tag":              "collapsible_panel",

@@ -608,7 +608,7 @@ func (m *integrationManager) streamFeishuTaskStatus(ctx context.Context, integra
 		if terminal(projection.Run.Status) {
 			answer = feishuTaskAnswer(projection)
 		}
-		content := feishuExecutionCard(string(projection.Run.Status), projection.Events, answer, reply.Token)
+		content := feishuExecutionCardWithDuration(string(projection.Run.Status), projection.Events, answer, reply.Token, "", feishuRunDuration(projection.Run, time.Now()))
 		if content != reply.Content {
 			if err := patchFeishuCard(ctx, apiClient, reply.MessageID, content); err != nil {
 				return err

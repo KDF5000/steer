@@ -21,7 +21,7 @@ func (m *integrationManager) startFeishuTaskCard(ctx context.Context, integratio
 	if err != nil {
 		return nil, err
 	}
-	content := feishuExecutionCard(string(projection.Run.Status), projection.Events, "", card.ID, notice)
+	content := feishuExecutionCardWithDuration(string(projection.Run.Status), projection.Events, "", card.ID, notice, feishuRunDuration(projection.Run, time.Now()))
 	result, err := m.sendFeishuReply(ctx, integration, client, bot, msg, threadKey, &channeltypes.SendInput{ChatID: msg.ChatID, ReplyMessageID: msg.MessageID, Card: content})
 	if err != nil {
 		return nil, err
@@ -74,8 +74,8 @@ func (m *integrationManager) watchFeishuTask(ctx context.Context, integration st
 			}
 		}
 		if reply != nil && !cardFailed {
-			content := feishuExecutionCard(string(projection.Run.Status), projection.Events, answer, reply.Token, notice)
-			if content != reply.Content && (done || time.Since(lastPatchAt) >= 2*time.Second) {
+			content := feishuExecutionCardWithDuration(string(projection.Run.Status), projection.Events, answer, reply.Token, notice, feishuRunDuration(projection.Run, time.Now()))
+			if content != reply.Content && (done || time.Since(lastPatchAt) >= 3*time.Second) {
 				var patchErr error
 				attempts := 1
 				if done {

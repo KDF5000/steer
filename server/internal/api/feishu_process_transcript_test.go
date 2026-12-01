@@ -3,6 +3,7 @@ package api
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/KDF5000/relay"
 )
@@ -124,5 +125,34 @@ func TestFeishuToolDetailsIgnoreFalsePositiveFailuresAndCompactCommands(t *testi
 	proc := feishuRuntimeProcess(events)
 	if len(proc.Items) != 1 || proc.Items[0].Status != "completed" {
 		t.Fatalf("expected empty-output rg exit 1 to normalize to completed, got: %+v", proc.Items)
+	}
+}
+
+func TestFeishuFormatAndCardDuration(t *testing.T) {
+	if got := feishuFormatDuration(0); got != "" {
+		t.Fatalf("0s -> %q", got)
+	}
+	if got := feishuFormatDuration(400 * time.Millisecond); got != "<1s" {
+		t.Fatalf("400ms -> %q", got)
+	}
+	if got := feishuFormatDuration(12 * time.Second); got != "12s" {
+		t.Fatalf("12s -> %q", got)
+	}
+	if got := feishuFormatDuration(83 * time.Second); got != "1m 23s" {
+		t.Fatalf("83s -> %q", got)
+	}
+	if got := feishuFormatDuration(120 * time.Second); got != "2m" {
+		t.Fatalf("120s -> %q", got)
+	}
+
+	start := time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC)
+	end := start.Add(83 * time.Second)
+	run := relay.Run{Status: relay.RunSucceeded, StartedAt: &start, CompletedAt: &end}
+	if d := feishuRunDuration(run, end.Add(10*time.Second)); d != 83*time.Second {
+		t.Fatalf("completed duration = %v, want 83s", d)
+	}
+	card := feishuExecutionCardWithDuration("succeeded", nil, "done", "tok", "", 83*time.Second)
+	if !strings.Contains(card, "任务已完成 · 1m 23s") {
+		t.Fatalf("expected card header with duration, got: %s", card)
 	}
 }
