@@ -110,6 +110,9 @@ func feishuCommandIntent(command string) (label, detail string) {
 			break
 		}
 	}
+	if index := strings.Index(line, "<<"); index >= 0 {
+		line = strings.TrimSpace(line[:index])
+	}
 	words := strings.Fields(line)
 	for len(words) > 0 && strings.Contains(words[0], "=") {
 		words = words[1:]
@@ -118,64 +121,295 @@ func feishuCommandIntent(command string) (label, detail string) {
 		return "执行命令", ""
 	}
 	program := path.Base(words[0])
-	label = "执行命令"
+	args := words[1:]
+	suffix := ""
+	if !hasHeredoc && cmdLines > 1 {
+		suffix = fmt.Sprintf(" 等 %d 条", cmdLines)
+	}
+
 	switch program {
-	case "rg", "grep":
-		label = "搜索代码"
 	case "cat", "head", "tail", "sed":
-		label = "读取文件"
+		targets := feishuExtractReadTargets(program, args)
+		if len(targets) > 0 {
+			allSkills := true
+			cleaned := make([]string, 0, len(targets))
+			for _, t := range targets {
+				if name, ok := feishuSkillDisplayName(t); ok {
+					cleaned = append(cleaned, name)
+				} else {
+					allSkills = false
+					cleaned = append(cleaned, feishuCleanPath(t))
+				}
+			}
+			if allSkills {
+				return "读取技能", strings.Join(cleaned, "、") + suffix
+			}
+			return "读取", strings.Join(cleaned, "、") + suffix
+		}
+		return "读取文件", feishuCleanLinePaths(line) + suffix
+
+	case "rg", "grep":
+		if query := feishuExtractSearchPattern(args); query != "" {
+			return "搜索", query + suffix
+		}
+		return "搜索代码", feishuCleanLinePaths(line) + suffix
+
 	case "ls", "find", "pwd":
-		label = "查看目录"
+		if program == "pwd" && len(args) == 0 {
+			return "查看目录", "pwd" + suffix
+		}
+		targets := feishuExtractPathArgs(args)
+		if len(targets) > 0 {
+			return "查看目录", strings.Join(targets, "、") + suffix
+		}
+		return "查看目录", program + suffix
+
+	case "command", "which":
+		var tools []string
+		for _, a := range args {
+			if strings.HasPrefix(a, "-") || strings.Contains(a, "/") || strings.HasPrefix(a, "2>") {
+				continue
+			}
+			tools = append(tools, a)
+		}
+		if len(tools) > 0 {
+			return "检查环境", strings.Join(tools, ", ") + suffix
+		}
+		return "检查环境", line + suffix
+
+	case "bytedcli":
+		return feishuBytedCLIIntent(args, suffix)
+
 	case "curl", "wget":
-		label = "请求网页"
+		return "请求网页", feishuExtractURLOrFallback(args, line) + suffix
+
 	case "python", "python3", "node", "bash", "sh", "zsh":
-		label = "运行脚本"
+		return "运行脚本", feishuCleanLinePaths(line) + suffix
+
 	case "git":
-		label = "执行 Git 命令"
+		return "Git", feishuGitDetail(args) + suffix
+
 	case "go", "cargo", "npm", "pnpm", "yarn", "bun", "pytest", "jest", "vitest", "make":
 		for _, word := range words {
 			if word == "test" || word == "pytest" || word == "jest" || word == "vitest" {
-				label = "运行测试"
-				break
+				return "运行测试", line + suffix
 			}
 		}
 	}
-	if index := strings.Index(line, "<<"); index >= 0 {
-		line = strings.TrimSpace(line[:index])
-	}
-	line = feishuCompactCommandDisplay(program, line)
-	if !hasHeredoc && cmdLines > 1 {
-		line = fmt.Sprintf("%s 等 %d 条", line, cmdLines)
-	}
-	return label, line
+	return "执行命令", feishuCleanLinePaths(line) + suffix
 }
 
-func feishuCompactCommandDisplay(program, line string) string {
-	if program != "bytedcli" {
-		return line
-	}
-	// Strip noisy boilerplate flags like --json and --base-url <origin> so the
-	// actual subcommand fits cleanly on a single line in narrow Feishu cards.
-	fields := strings.Fields(line)
-	out := make([]string, 0, len(fields))
-	for i := 0; i < len(fields); i++ {
-		switch fields[i] {
+func feishuBytedCLIIntent(args []string, suffix string) (string, string) {
+	cleaned := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
 		case "--json", "-j":
 			continue
-		case "--base-url":
-			i++ // skip URL value
+		case "--base-url", "--site", "--network-profile", "--profile":
+			i++
 			continue
 		default:
-			if strings.HasPrefix(fields[i], "--base-url=") {
+			if strings.HasPrefix(args[i], "--base-url=") || strings.HasPrefix(args[i], "--site=") {
 				continue
 			}
-			out = append(out, fields[i])
+			cleaned = append(cleaned, args[i])
 		}
 	}
-	if len(out) == 0 {
-		return line
+	if len(cleaned) == 0 {
+		return "调用 bytedcli", "bytedcli" + suffix
 	}
-	return strings.Join(out, " ")
+	sub := strings.ToLower(cleaned[0])
+	rest := strings.Join(cleaned[1:], " ")
+	switch sub {
+	case "horus":
+		return "查询 Horus", rest + suffix
+	case "codebase":
+		return "查询 Codebase", rest + suffix
+	case "apm", "argos", "log":
+		return "查询监控日志", strings.Join(cleaned, " ") + suffix
+	case "auth":
+		return "检查鉴权", rest + suffix
+	default:
+		return "调用 bytedcli", strings.Join(cleaned, " ") + suffix
+	}
+}
+
+func feishuGitDetail(args []string) string {
+	var repo string
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "-C" && i+1 < len(args) {
+			repo = feishuCleanPath(args[i+1])
+			i++
+			continue
+		}
+		rest = append(rest, args[i])
+	}
+	cmd := strings.Join(rest, " ")
+	if repo != "" && cmd != "" {
+		return repo + " · " + cmd
+	}
+	if repo != "" {
+		return repo
+	}
+	return cmd
+}
+
+func feishuExtractReadTargets(program string, args []string) []string {
+	var targets []string
+	skipNext := false
+	seenSedExpr := false
+	for _, a := range args {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if a == "|" || a == "||" || a == "&&" || a == ";" {
+			break
+		}
+		if strings.HasPrefix(a, "2>") || strings.HasPrefix(a, ">") {
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			if a == "-n" || a == "-c" || a == "-e" || a == "-f" {
+				skipNext = true
+			}
+			continue
+		}
+		if program == "sed" && !seenSedExpr {
+			seenSedExpr = true
+			continue
+		}
+		targets = append(targets, strings.Trim(a, `"'`))
+	}
+	return targets
+}
+
+func feishuExtractSearchPattern(args []string) string {
+	skipNext := false
+	for _, a := range args {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if a == "|" || a == "||" || a == "&&" || a == ";" {
+			break
+		}
+		if strings.HasPrefix(a, "-") {
+			if a == "-g" || a == "--glob" || a == "-t" || a == "--type" || a == "-m" || a == "-A" || a == "-B" || a == "-C" {
+				skipNext = true
+			}
+			continue
+		}
+		return strings.Trim(a, `"'`)
+	}
+	return ""
+}
+
+func feishuExtractPathArgs(args []string) []string {
+	var targets []string
+	for _, a := range args {
+		if a == "|" || a == "||" || a == "&&" || a == ";" {
+			break
+		}
+		if strings.HasPrefix(a, "-") || strings.HasPrefix(a, "2>") || strings.HasPrefix(a, ">") {
+			continue
+		}
+		targets = append(targets, feishuCleanPath(strings.Trim(a, `"'`)))
+	}
+	return targets
+}
+
+func feishuExtractURLOrFallback(args []string, fallback string) string {
+	for _, a := range args {
+		trimmed := strings.Trim(a, `"'`)
+		if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
+			return trimmed
+		}
+	}
+	return fallback
+}
+
+func feishuSkillDisplayName(p string) (string, bool) {
+	p = strings.TrimSpace(p)
+	// Match .../.trae/skills/<name>/... or .../.agents/skills/<name>/...
+	for _, marker := range []string{"/.trae/skills/", "/.agents/skills/"} {
+		if idx := strings.Index(p, marker); idx >= 0 {
+			rest := strings.TrimPrefix(p[idx+len(marker):], "/")
+			parts := strings.Split(rest, "/")
+			if len(parts) > 0 && parts[0] != "" {
+				return parts[0], true
+			}
+		}
+	}
+	// Match .../.cache/relay/skills/<64-hex>/<rev-or-slug>/...
+	if idx := strings.Index(p, "/.cache/relay/skills/"); idx >= 0 {
+		rest := strings.TrimPrefix(p[idx+len("/.cache/relay/skills/"):], "/")
+		parts := strings.Split(rest, "/")
+		var meaningful []string
+		for _, seg := range parts {
+			if seg == "" || feishuIsLongHex(seg) {
+				continue
+			}
+			meaningful = append(meaningful, seg)
+		}
+		if len(meaningful) > 0 {
+			return strings.Join(meaningful, "/"), true
+		}
+		if len(parts) > 0 && parts[0] != "" {
+			short := parts[0]
+			if len(short) > 8 {
+				short = short[:8]
+			}
+			return "skill-" + short, true
+		}
+	}
+	return "", false
+}
+
+func feishuIsLongHex(s string) bool {
+	if len(s) < 16 {
+		return false
+	}
+	for _, r := range s {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+func feishuCleanPath(p string) string {
+	p = strings.TrimSpace(p)
+	if name, ok := feishuSkillDisplayName(p); ok {
+		return name
+	}
+	if idx := strings.Index(p, "/.cache/relay/runs/"); idx >= 0 {
+		rest := p[idx+len("/.cache/relay/runs/"):]
+		if slash := strings.Index(rest, "/"); slash >= 0 && slash+1 < len(rest) {
+			return rest[slash+1:]
+		}
+	}
+	if strings.HasPrefix(p, "/tmp/.trae/cli/memories/") {
+		return strings.TrimPrefix(p, "/tmp/.trae/cli/memories/")
+	}
+	if strings.HasPrefix(p, "/data00/") || strings.HasPrefix(p, "/home/") {
+		parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
+		if len(parts) > 3 {
+			return strings.Join(parts[len(parts)-2:], "/")
+		}
+	}
+	return p
+}
+
+func feishuCleanLinePaths(line string) string {
+	words := strings.Fields(line)
+	for i, w := range words {
+		if strings.HasPrefix(w, "/") && len(w) > 28 {
+			words[i] = feishuCleanPath(w)
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 func feishuIsSearchCommand(activity *feishuActivity) bool {
@@ -183,7 +417,7 @@ func feishuIsSearchCommand(activity *feishuActivity) bool {
 		return false
 	}
 	label, _ := feishuActivityIntent(activity)
-	return label == "搜索代码"
+	return label == "搜索代码" || label == "搜索"
 }
 
 func feishuOutputIndicatesJSONSuccess(output string) bool {

@@ -73,7 +73,7 @@ func TestFeishuReasoningDescriptionMatchesWebCategories(t *testing.T) {
 
 func TestFeishuToolDetailsUseCompactSingleLineWithoutCompletionNoise(t *testing.T) {
 	row := feishuToolDetailElement(&feishuActivity{Type: "commandexecution", Tool: true, Title: "go test ./...", Status: "completed"})
-	if row["content"] != "✓ **运行测试**  <font color='grey'>`go test ./...`</font>" {
+	if row["content"] != "<font color='grey'>✓ 运行测试 · go test ./...</font>" {
 		t.Fatalf("tool row = %v", row)
 	}
 	row = feishuToolDetailElement(&feishuActivity{Type: "commandexecution", Tool: true, Title: "go test ./...", Status: "failed", Output: "setup logs\nerror: test assertion failed\nstack trace"})
@@ -92,14 +92,34 @@ func TestFeishuToolDetailsIgnoreFalsePositiveFailuresAndCompactCommands(t *testi
 		Output: `{"status":"success","data":{"data":{"cluster":"bs_krypton"}},"error":null,"context":{"status_code":200}}`,
 	})
 	got := row["content"].(string)
-	if !strings.HasPrefix(got, "✓ ") || strings.Contains(got, "失败") || strings.Contains(got, "错误：") {
-		t.Fatalf("expected JSON success to render as completed without error, got: %s", got)
-	}
-	if !strings.Contains(got, "bytedcli horus cluster config --id 2450") {
-		t.Fatalf("expected compact bytedcli command display, got: %s", got)
+	if !strings.Contains(got, "✓ 查询 Horus · cluster config --id 2450") || strings.Contains(got, "失败") || strings.Contains(got, "错误：") {
+		t.Fatalf("expected JSON success to render as clean completed Horus query, got: %s", got)
 	}
 
-	// 2. Multi-line command error should indicate multi-line count and pick the real trailing error,
+	// 2. Skill cache hash paths should collapse cleanly without exposing 64-char hashes or 'cat'.
+	row = feishuToolDetailElement(&feishuActivity{
+		Type:   "commandexecution",
+		Tool:   true,
+		Title:  "cat /data00/kongdefei/.cache/relay/skills/6505d3a13b5f13373e4a8a8916dbef0011223344556677889900aabbccddeeff/bytedance-horus/SKILL.md",
+		Status: "completed",
+	})
+	got = row["content"].(string)
+	if !strings.Contains(got, "✓ 读取技能 · bytedance-horus/SKILL.md") || strings.Contains(got, "6505d3a1") || strings.Contains(got, "cat ") {
+		t.Fatalf("expected clean skill read line, got: %s", got)
+	}
+
+	// 3. Environment check command should render cleanly.
+	row = feishuToolDetailElement(&feishuActivity{
+		Type:   "commandexecution",
+		Tool:   true,
+		Title:  "command -v bytedcli codebase lark-cli git",
+		Status: "completed",
+	})
+	if got := row["content"].(string); !strings.Contains(got, "✓ 检查环境 · bytedcli, codebase, lark-cli, git") {
+		t.Fatalf("expected clean env check line, got: %s", got)
+	}
+
+	// 4. Multi-line command error should indicate multi-line count and pick the real trailing error,
 	//    not "plugins, and exceptions" from earlier help text.
 	row = feishuToolDetailElement(&feishuActivity{
 		Type:   "commandexecution",
@@ -116,7 +136,7 @@ func TestFeishuToolDetailsIgnoreFalsePositiveFailuresAndCompactCommands(t *testi
 		t.Fatalf("expected trailing real error, got: %s", got)
 	}
 
-	// 3. rg exit code 1 with empty output is "no matches", not failure.
+	// 5. rg exit code 1 with empty output is "no matches", not failure.
 	events := []relay.Event{{
 		Sequence: 1,
 		Type:     "runtime.trae.item.completed",

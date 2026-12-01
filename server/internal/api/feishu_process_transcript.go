@@ -105,28 +105,38 @@ func feishuToolDetailElement(action *feishuActivity) feishuElement {
 	if status == "failed" && feishuOutputIndicatesJSONSuccess(action.Output) {
 		status = "completed"
 	}
-	prefix := "✓"
+	detail = feishuActivityExcerpt(detail, 54)
+	detail = strings.ReplaceAll(detail, "`", "'")
+
 	switch status {
 	case "running":
-		prefix = "⏳"
-		label = "正在" + label
+		text := "⏳ **正在" + label + "**"
+		if detail != "" {
+			text += "  <font color='grey'>" + detail + "</font>"
+		}
+		return feishuMarkdown(text)
 	case "failed":
-		prefix = "✕"
-		label += " · 失败"
-	case "cancelled":
-		prefix = "−"
-		label += " · 已取消"
-	}
-	text := prefix + " **" + label + "**"
-	if detail = feishuActivityExcerpt(detail, 72); detail != "" {
-		text += "  <font color='grey'>`" + strings.ReplaceAll(detail, "`", "'") + "`</font>"
-	}
-	if status == "failed" {
+		text := "<font color='red'>✕ " + label + " · 失败</font>"
+		if detail != "" {
+			text += "  <font color='grey'>" + detail + "</font>"
+		}
 		if message := feishuErrorExcerpt(action.Output); message != "" {
 			text += "\n<font color='red'>错误：" + message + "</font>"
 		}
+		return feishuMarkdown(text)
+	case "cancelled":
+		text := "− " + label + " · 已取消"
+		if detail != "" {
+			text += " · " + detail
+		}
+		return feishuMarkdown("<font color='grey'>" + text + "</font>")
+	default:
+		text := "✓ " + label
+		if detail != "" {
+			text += " · " + detail
+		}
+		return feishuMarkdown("<font color='grey'>" + text + "</font>")
 	}
-	return feishuMarkdown(text)
 }
 
 func feishuTranscriptText(text string, limit int) string {
@@ -155,7 +165,7 @@ func feishuActionGroupLabel(actions []*feishuActivity) string {
 			family = "command"
 		case action.Type == "filechange" || label == "修改文件":
 			family = "file"
-		case action.Type == "websearch" || label == "搜索代码" || label == "搜索资料" || label == "读取网页":
+		case action.Type == "websearch" || label == "搜索代码" || label == "搜索" || label == "搜索资料" || label == "读取网页":
 			family = "search"
 		}
 		counts[family]++
