@@ -408,8 +408,22 @@ func feishuRuntimeProcess(events []relay.Event) feishuProcess {
 			if kind == "reasoning" || kind == "agentmessage" {
 				activity.Output = ""
 			}
-			if code, ok := item["exitCode"].(float64); ok && code != 0 {
-				activity.Status = "failed"
+			exitCode := 0
+			hasExitCode := false
+			if code, ok := item["exitCode"].(float64); ok {
+				exitCode = int(code)
+				hasExitCode = true
+				if exitCode != 0 {
+					activity.Status = "failed"
+				}
+			}
+			if activity.Status == "failed" {
+				if feishuOutputIndicatesJSONSuccess(activity.Output) {
+					activity.Status = "completed"
+				} else if hasExitCode && exitCode == 1 && strings.TrimSpace(activity.Output) == "" && feishuIsSearchCommand(activity) {
+					// rg/grep exit 1 with empty output means "no matches found", not a tool failure.
+					activity.Status = "completed"
+				}
 			}
 			process.Activity = feishuActivityLabel(activity)
 			continue

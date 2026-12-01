@@ -3,6 +3,8 @@ package api
 import (
 	"strings"
 	"testing"
+
+	"github.com/KDF5000/relay"
 )
 
 func TestFeishuTranscriptKeepsMessagesAndGroupsInterveningTools(t *testing.T) {
@@ -76,5 +78,51 @@ func TestFeishuToolDetailsUseCompactSingleLineWithoutCompletionNoise(t *testing.
 	row = feishuToolDetailElement(&feishuActivity{Type: "commandexecution", Tool: true, Title: "go test ./...", Status: "failed", Output: "setup logs\nerror: test assertion failed\nstack trace"})
 	if got := row["content"].(string); !strings.Contains(got, "错误：error:") || strings.Contains(got, "stack trace") {
 		t.Fatalf("error row = %s", got)
+	}
+}
+
+func TestFeishuToolDetailsIgnoreFalsePositiveFailuresAndCompactCommands(t *testing.T) {
+	// 1. JSON success payload with non-zero exit code (e.g. bytedcli horus) must not be marked failed.
+	row := feishuToolDetailElement(&feishuActivity{
+		Type:   "commandexecution",
+		Tool:   true,
+		Title:  "bytedcli --json horus --base-url https://horus.byted.org cluster config --id 2450",
+		Status: "failed",
+		Output: `{"status":"success","data":{"data":{"cluster":"bs_krypton"}},"error":null,"context":{"status_code":200}}`,
+	})
+	got := row["content"].(string)
+	if !strings.HasPrefix(got, "✓ ") || strings.Contains(got, "失败") || strings.Contains(got, "错误：") {
+		t.Fatalf("expected JSON success to render as completed without error, got: %s", got)
+	}
+	if !strings.Contains(got, "bytedcli horus cluster config --id 2450") {
+		t.Fatalf("expected compact bytedcli command display, got: %s", got)
+	}
+
+	// 2. Multi-line command error should indicate multi-line count and pick the real trailing error,
+	//    not "plugins, and exceptions" from earlier help text.
+	row = feishuToolDetailElement(&feishuActivity{
+		Type:   "commandexecution",
+		Tool:   true,
+		Title:  "bytedcli --help\nrelay-shim --help",
+		Status: "failed",
+		Output: "Usage: bytedcli [options]\n  plugins, and exceptions\ntool \"--help\" is not allowed\n",
+	})
+	got = row["content"].(string)
+	if !strings.Contains(got, "等 2 条") {
+		t.Fatalf("expected multi-line indicator, got: %s", got)
+	}
+	if !strings.Contains(got, `错误：tool "--help" is not allowed`) || strings.Contains(got, "plugins, and exceptions") {
+		t.Fatalf("expected trailing real error, got: %s", got)
+	}
+
+	// 3. rg exit code 1 with empty output is "no matches", not failure.
+	events := []relay.Event{{
+		Sequence: 1,
+		Type:     "runtime.trae.item.completed",
+		Data:     []byte(`{"item":{"id":"cmd1","type":"commandExecution","command":"rg -n 'missing' .","status":"failed","exitCode":1,"aggregatedOutput":""}}`),
+	}}
+	proc := feishuRuntimeProcess(events)
+	if len(proc.Items) != 1 || proc.Items[0].Status != "completed" {
+		t.Fatalf("expected empty-output rg exit 1 to normalize to completed, got: %+v", proc.Items)
 	}
 }

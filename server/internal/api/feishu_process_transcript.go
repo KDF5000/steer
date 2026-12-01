@@ -101,8 +101,12 @@ func feishuProcessTranscript(process feishuProcess) []feishuElement {
 
 func feishuToolDetailElement(action *feishuActivity) feishuElement {
 	label, detail := feishuActivityIntent(action)
+	status := action.Status
+	if status == "failed" && feishuOutputIndicatesJSONSuccess(action.Output) {
+		status = "completed"
+	}
 	prefix := "✓"
-	switch action.Status {
+	switch status {
 	case "running":
 		prefix = "⏳"
 		label = "正在" + label
@@ -114,10 +118,10 @@ func feishuToolDetailElement(action *feishuActivity) feishuElement {
 		label += " · 已取消"
 	}
 	text := prefix + " **" + label + "**"
-	if detail = feishuActivityExcerpt(detail, 100); detail != "" {
+	if detail = feishuActivityExcerpt(detail, 72); detail != "" {
 		text += "  <font color='grey'>`" + strings.ReplaceAll(detail, "`", "'") + "`</font>"
 	}
-	if action.Status == "failed" {
+	if status == "failed" {
 		if message := feishuErrorExcerpt(action.Output); message != "" {
 			text += "\n<font color='red'>错误：" + message + "</font>"
 		}
@@ -137,7 +141,11 @@ func feishuTranscriptText(text string, limit int) string {
 
 func feishuActionGroupLabel(actions []*feishuActivity) string {
 	counts := map[string]int{}
+	failedCount := 0
 	for _, action := range actions {
+		if action.Status == "failed" && !feishuOutputIndicatesJSONSuccess(action.Output) {
+			failedCount++
+		}
 		label, _ := feishuActivityIntent(action)
 		var input map[string]any
 		_ = json.Unmarshal([]byte(action.Text), &input)
@@ -164,6 +172,9 @@ func feishuActionGroupLabel(actions []*feishuActivity) string {
 	}
 	if counts["tool"] > 0 {
 		parts = append(parts, fmt.Sprintf("调用了 %d 个工具", counts["tool"]))
+	}
+	if failedCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d 项失败", failedCount))
 	}
 	return strings.Join(parts, " · ")
 }

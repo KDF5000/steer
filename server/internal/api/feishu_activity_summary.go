@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"path"
 	"strings"
 )
@@ -91,9 +92,21 @@ func feishuCommandIntent(command string) (label, detail string) {
 	// A multi-command script may include a heredoc body. Only show the command
 	// line itself; never treat its source code as an activity description.
 	line := ""
-	for _, candidate := range strings.Split(command, "\n") {
-		if strings.TrimSpace(candidate) != "" {
-			line = strings.TrimSpace(candidate)
+	cmdLines := 0
+	hasHeredoc := false
+	for _, rawLine := range strings.Split(command, "\n") {
+		candidate := strings.TrimSpace(rawLine)
+		if candidate == "" || strings.HasPrefix(candidate, "#") {
+			continue
+		}
+		if line == "" {
+			line = candidate
+			if strings.Contains(candidate, "<<") {
+				hasHeredoc = true
+			}
+		}
+		cmdLines++
+		if hasHeredoc {
 			break
 		}
 	}
@@ -130,7 +143,73 @@ func feishuCommandIntent(command string) (label, detail string) {
 	if index := strings.Index(line, "<<"); index >= 0 {
 		line = strings.TrimSpace(line[:index])
 	}
+	line = feishuCompactCommandDisplay(program, line)
+	if !hasHeredoc && cmdLines > 1 {
+		line = fmt.Sprintf("%s 等 %d 条", line, cmdLines)
+	}
 	return label, line
+}
+
+func feishuCompactCommandDisplay(program, line string) string {
+	if program != "bytedcli" {
+		return line
+	}
+	// Strip noisy boilerplate flags like --json and --base-url <origin> so the
+	// actual subcommand fits cleanly on a single line in narrow Feishu cards.
+	fields := strings.Fields(line)
+	out := make([]string, 0, len(fields))
+	for i := 0; i < len(fields); i++ {
+		switch fields[i] {
+		case "--json", "-j":
+			continue
+		case "--base-url":
+			i++ // skip URL value
+			continue
+		default:
+			if strings.HasPrefix(fields[i], "--base-url=") {
+				continue
+			}
+			out = append(out, fields[i])
+		}
+	}
+	if len(out) == 0 {
+		return line
+	}
+	return strings.Join(out, " ")
+}
+
+func feishuIsSearchCommand(activity *feishuActivity) bool {
+	if activity == nil {
+		return false
+	}
+	label, _ := feishuActivityIntent(activity)
+	return label == "搜索代码"
+}
+
+func feishuOutputIndicatesJSONSuccess(output string) bool {
+	trimmed := strings.TrimSpace(output)
+	if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
+		return false
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+		return false
+	}
+	if errVal, exists := payload["error"]; exists && errVal != nil {
+		if s, ok := errVal.(string); !ok || strings.TrimSpace(s) != "" {
+			return false
+		}
+	}
+	if status, ok := payload["status"].(string); ok && strings.EqualFold(strings.TrimSpace(status), "success") {
+		return true
+	}
+	if okVal, ok := payload["ok"].(bool); ok && okVal {
+		return true
+	}
+	if succ, ok := payload["success"].(bool); ok && succ {
+		return true
+	}
+	return false
 }
 
 func feishuActivityExcerpt(text string, maxRunes int) string {
@@ -143,25 +222,53 @@ func feishuActivityExcerpt(text string, maxRunes int) string {
 }
 
 func feishuErrorExcerpt(output string) string {
-	// Favor an actual error line over a verbose log preamble. If the Runtime
-	// supplies no recognizable error line, retain its first nonempty line.
-	first := ""
-	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if first == "" {
-			first = line
-		}
-		lower := strings.ToLower(line)
-		for _, marker := range []string{"error", "failed", "fatal", "exception", "panic", "错误", "失败"} {
-			if strings.Contains(lower, marker) {
-				return feishuActivityExcerpt(line, 120)
+	trimmed := strings.TrimSpace(output)
+	if trimmed == "" || feishuOutputIndicatesJSONSuccess(trimmed) {
+		return ""
+	}
+	// If the output is a JSON error envelope, extract the structured message.
+	if strings.HasPrefix(trimmed, "{") {
+		var payload map[string]any
+		if json.Unmarshal([]byte(trimmed), &payload) == nil {
+			for _, key := range []string{"error", "message", "msg", "detail"} {
+				if v, ok := payload[key]; ok && v != nil {
+					if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+						return feishuActivityExcerpt(s, 80)
+					}
+					if m, ok := v.(map[string]any); ok {
+						if msg := feishuString(m, "message", "msg", "detail", "code"); msg != "" {
+							return feishuActivityExcerpt(msg, 80)
+						}
+					}
+				}
 			}
 		}
 	}
-	return feishuActivityExcerpt(first, 120)
+	// Scan from the bottom up: real failures appear near the end, avoiding false
+	// matches in help text or verbose setup preambles (e.g. "plugins, and exceptions").
+	lines := strings.Split(trimmed, "\n")
+	lastNonEmpty := ""
+	markers := []string{
+		"error:", "fatal:", "panic:", "failed", "not allowed", "permission denied",
+		"not found", "timed out", "timeout", "exit status", "unhandled exception",
+		"exception:", "错误", "失败", "拒绝", "超时",
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		if lastNonEmpty == "" {
+			lastNonEmpty = line
+		}
+		lower := strings.ToLower(line)
+		for _, marker := range markers {
+			if strings.Contains(lower, marker) {
+				return feishuActivityExcerpt(line, 80)
+			}
+		}
+	}
+	return feishuActivityExcerpt(lastNonEmpty, 80)
 }
 
 func feishuActivitySummary(activity *feishuActivity) string {
