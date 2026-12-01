@@ -263,11 +263,9 @@ func feishuPrompt(msg *channeltypes.NormalizedMessage) string {
 	return strings.TrimSpace(prompt)
 }
 
-// normalizeFeishuIncomingMessage reparses the raw event because received post
-// messages use a direct {title,content} body, while the SDK's generic parser
-// expects the locale-wrapped shape used when sending a post. Keeping this at
-// the integration boundary also gives replies and direct rich-text messages
-// the same representation.
+// normalizeFeishuIncomingMessage reparses raw events: received posts use a
+// direct body and interactive cards would otherwise become SDK placeholders.
+// Reply context and directly received messages share this boundary parser.
 func normalizeFeishuIncomingMessage(msg *channeltypes.NormalizedMessage) channeltypes.NormalizedMessage {
 	normalized := *msg
 	event, ok := msg.RawEvent.(*larkim.P2MessageReceiveV1)
@@ -288,6 +286,9 @@ func normalizeFeishuIncomingMessage(msg *channeltypes.NormalizedMessage) channel
 }
 
 func parseFeishuMessageContent(messageType, content string) (string, []channeltypes.Resource) {
+	if messageType == "interactive" {
+		return parseFeishuCardContent(content), nil
+	}
 	if messageType != "post" {
 		return normalize.ParseContent(messageType, content)
 	}

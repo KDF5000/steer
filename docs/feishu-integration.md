@@ -73,6 +73,13 @@ console.
   and supported images as explicit context for the Agent. Replies in an
   existing session submit only the current message and its own attachments;
   previous exchanges already belong to the runtime session.
+- Interactive alarm cards retain their visible title, body text, fields and
+  detail links. Steer handles both the `title`/`elements` projection returned by
+  Message.Get and full legacy/schema 2.0 cards, instead of passing the SDK's
+  `[interactive card]` placeholder. Template variables and button callback
+  payloads are not message text. If a topic was created before this fix and
+  already contains the placeholder, mention the bot with `/new`, then reply to
+  the original alarm card again to import its corrected context.
 - Every group message requires explicitly mentioning the current bot, including
   follow-up questions and commands inside an existing topic. Unmentioned chatter,
   mentions of other people/bots, mention-all messages and messages from bots
