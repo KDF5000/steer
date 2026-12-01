@@ -1,14 +1,18 @@
 # syntax=docker/dockerfile:1
 
 FROM golang:1.26-alpine AS build
-
-RUN apk add --no-cache git
+WORKDIR /src
 
 ARG RELAY_VERSION=v0.8.5
-ENV GOPROXY=https://goproxy.cn|https://proxy.golang.org|direct
-RUN CGO_ENABLED=0 go install -trimpath \
+ARG GOPROXY=https://goproxy.cn,https://proxy.golang.org
+ENV GOPROXY=${GOPROXY}
+# Use the release checksums already pinned by Steer. go install package@version
+# runs outside this module and cannot use its go.sum when resolving Relay.
+COPY server/go.mod server/go.sum ./
+RUN go mod edit -require=github.com/KDF5000/relay@${RELAY_VERSION} \
+    && CGO_ENABLED=0 go build -mod=mod -trimpath \
     -ldflags="-s -w -X github.com/KDF5000/relay.Version=${RELAY_VERSION}" \
-    github.com/KDF5000/relay/cmd/relay-server@${RELAY_VERSION}
+    -o /out/relay-server github.com/KDF5000/relay/cmd/relay-server
 
 FROM alpine:3.22
 
@@ -17,7 +21,7 @@ RUN addgroup -S -g 10001 relay \
     && install -d -o relay -g relay /var/lib/relay/artifacts
 
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=build /go/bin/relay-server /usr/local/bin/relay-server
+COPY --from=build /out/relay-server /usr/local/bin/relay-server
 
 USER relay
 EXPOSE 8787

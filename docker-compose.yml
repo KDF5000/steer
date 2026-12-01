@@ -39,6 +39,7 @@ services:
       dockerfile: deploy/relay/Dockerfile
       args:
         RELAY_VERSION: ${RELAY_VERSION:-v0.8.5}
+        GOPROXY: ${GO_MODULE_PROXY:-https://goproxy.cn,https://proxy.golang.org}
     image: steer-relay-server:${RELAY_VERSION:-v0.8.5}
     restart: unless-stopped
     init: true
@@ -73,6 +74,8 @@ services:
     build:
       context: .
       dockerfile: server/Dockerfile
+      args:
+        GOPROXY: ${GO_MODULE_PROXY:-https://goproxy.cn,https://proxy.golang.org}
     restart: unless-stopped
     environment:
       DATABASE_URL: postgres://steer:${POSTGRES_PASSWORD:-steer}@postgres:5432/steer

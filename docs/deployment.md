@@ -57,6 +57,15 @@ changes must be released in Relay before updating Steer's `server/go.mod`,
 version override as well. Node runtime changes also require upgrading the
 Relay Node binaries.
 
+Production Docker builds use the checksums in `server/go.sum` when downloading
+Relay and other Go modules. Relay Server is built within that pinned module
+context rather than using `go install package@version`, which would ignore
+Steer's lockfile. Set `GO_MODULE_PROXY` in `.env` to select a build-time proxy;
+the default is `https://goproxy.cn,https://proxy.golang.org`, with no automatic
+fallback to a Git clone from GitHub. For a network that can only reach the first
+proxy, use `GO_MODULE_PROXY=https://goproxy.cn`. Keep `RELAY_VERSION` aligned with
+the Relay requirement and checksum in `server/go.mod` and `server/go.sum`.
+
 ## Local deployment
 
 Copy the example environment and start the complete stack:
