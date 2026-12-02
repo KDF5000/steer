@@ -207,7 +207,8 @@ RUN chmod 0755 /usr/local/bin/relay-shim \\
  && ln -s /usr/local/bin/relay-shim /usr/local/bin/bytedcli \\
  && ln -s /usr/local/bin/relay-shim /usr/local/bin/codebase \\
  && ln -s /usr/local/bin/relay-shim /usr/local/bin/lark-cli \\
- && ln -s /usr/local/bin/relay-shim /usr/local/bin/orthrus-cli
+ && ln -s /usr/local/bin/relay-shim /usr/local/bin/orthrus-cli \\
+ && ln -s /usr/local/bin/relay-shim /usr/local/bin/ssh
 ENV RELAY_PROXY_SOCK=/run/relay/proxy.sock
 DOCKERFILE
     "${DOCKER_CMD[@]}" build -t "$IMAGE" "$BUILD_TMP"
@@ -332,6 +333,21 @@ if orthrus_path and "orthrus-cli" not in tools:
         "unset_env": ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"],
         "require_approval": ["demand*", "apply*", "admin*"],
         "timeout_sec": 30
+    }
+ssh_path = shutil.which("ssh")
+if ssh_path:
+    host_user = os.environ.get("USER") or ""
+    existing_ssh = tools.get("ssh") or {}
+    existing_policy = dict(existing_ssh.get("ssh_policy") or {})
+    existing_policy.setdefault("enabled", True)
+    existing_policy.setdefault("require_auth_tool", "bytedcli")
+    if host_user and not existing_policy.get("default_jump_user"):
+        existing_policy["default_jump_user"] = host_user
+    existing_policy.setdefault("require_approval_write", True)
+    tools["ssh"] = {
+        "bin": ssh_path,
+        "timeout_sec": existing_ssh.get("timeout_sec", 60),
+        "ssh_policy": existing_policy
     }
 
 cfg["proxy"] = {
