@@ -152,7 +152,7 @@ func TestFeishuFormatAndCardDuration(t *testing.T) {
 	if got := feishuFormatDuration(0); got != "" {
 		t.Fatalf("0s -> %q", got)
 	}
-	if got := feishuFormatDuration(400 * time.Millisecond); got != "<1s" {
+	if got := feishuFormatDuration(400 * time.Millisecond); got != "0s" {
 		t.Fatalf("400ms -> %q", got)
 	}
 	if got := feishuFormatDuration(12 * time.Second); got != "12s" {

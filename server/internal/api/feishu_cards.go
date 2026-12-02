@@ -713,7 +713,7 @@ func feishuFormatDuration(d time.Duration) string {
 	}
 	sec := int(d.Round(time.Second) / time.Second)
 	if sec < 1 {
-		return "<1s"
+		return "0s"
 	}
 	if sec < 60 {
 		return fmt.Sprintf("%ds", sec)
