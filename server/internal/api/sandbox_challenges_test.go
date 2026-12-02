@@ -51,17 +51,58 @@ func TestFeishuChallengeCardFormats(t *testing.T) {
 	if err := json.Unmarshal([]byte(approvalJSON), &parsed); err != nil {
 		t.Fatalf("invalid approval card json: %v", err)
 	}
-	if !strings.Contains(approvalJSON, "approve_challenge") || !strings.Contains(approvalJSON, "reject_challenge") {
-		t.Fatalf("expected approve/reject callbacks in approval card: %s", approvalJSON)
+	if !strings.Contains(approvalJSON, "approve_challenge") || !strings.Contains(approvalJSON, "approve_challenge_all") || !strings.Contains(approvalJSON, "reject_challenge") {
+		t.Fatalf("expected approve/allow-all/reject callbacks in approval card: %s", approvalJSON)
+	}
+	if strings.Contains(approvalJSON, "```") {
+		t.Fatalf("approval card should not use non-wrapping fenced code block: %s", approvalJSON)
+	}
+
+	sshSummary := "目标主机：tiger@dc0e-p0-td-n022.byted.org\n原因：命令 \"rm\" 不在只读白名单内\n命令：test -d /tmp/foo_bar && rm -r -- /tmp/*"
+	formattedSSH := formatFeishuApprovalSummary(sshSummary)
+	if !strings.Contains(formattedSSH, "**目标主机**：`tiger@dc0e-p0-td-n022.byted.org`") {
+		t.Fatalf("expected structured host line: %s", formattedSSH)
+	}
+	if !strings.Contains(formattedSSH, `> test -d /tmp/foo\_bar && rm -r -- /tmp/\*`) {
+		t.Fatalf("expected escaped wrapped command: %s", formattedSSH)
+	}
+	sshJSON := feishuChallengeCard("card-ssh", "approval", "线上主机操作审批", "ssh", sshSummary, "", "ou_alice", "pending", "")
+	if strings.Contains(sshJSON, "```") {
+		t.Fatalf("ssh approval card should not use fenced code block: %s", sshJSON)
 	}
 
 	urlJSON := feishuChallengeCard("card-2", "url", "身份授权", "codebase-cli", "需要完成 Kerberos 授权", "https://auth.example.com/login", "ou_alice", "pending", "")
 	if !strings.Contains(urlJSON, "open_url") || !strings.Contains(urlJSON, "https://auth.example.com/login") {
 		t.Fatalf("expected open_url button in url card: %s", urlJSON)
 	}
+	if strings.Contains(urlJSON, "approve_challenge_all") {
+		t.Fatalf("url card must not show allow-all button: %s", urlJSON)
+	}
 
 	doneJSON := feishuChallengeCard("card-1", "approval", "高危操作审批", "codebase", "codebase mr merge 42", "", "ou_alice", "approved", "ou_alice")
 	if strings.Contains(doneJSON, "approve_challenge") || !strings.Contains(doneJSON, "已批准") {
 		t.Fatalf("expected resolved card without action buttons: %s", doneJSON)
+	}
+
+	doneAllJSON := feishuChallengeCard("card-1", "approval", "高危操作审批", "ssh", sshSummary, "", "ou_alice", "approved_all", "ou_alice")
+	if strings.Contains(doneAllJSON, "approve_challenge") || !strings.Contains(doneAllJSON, "本会话后续非白名单命令将自动放行") {
+		t.Fatalf("expected approved_all status text: %s", doneAllJSON)
+	}
+}
+
+func TestSandboxChallengeHubAutoApprove(t *testing.T) {
+	hub := newSandboxChallengeHub()
+	if hub.HasAutoApprove("ou_alice", "conv_1") {
+		t.Fatal("expected false before grant")
+	}
+	hub.GrantAutoApprove("ou_alice", "conv_1", time.Minute)
+	if !hub.HasAutoApprove("ou_alice", "conv_1") {
+		t.Fatal("expected true after grant")
+	}
+	if hub.HasAutoApprove("ou_alice", "conv_2") {
+		t.Fatal("grant must be scoped to conversation")
+	}
+	if hub.HasAutoApprove("ou_bob", "conv_1") {
+		t.Fatal("grant must be scoped to initiator")
 	}
 }

@@ -36,12 +36,62 @@ type sandboxChallenge struct {
 }
 
 type sandboxChallengeHub struct {
-	mu    sync.Mutex
-	items map[string]*sandboxChallenge
+	mu          sync.Mutex
+	items       map[string]*sandboxChallenge
+	autoApprove map[string]time.Time
 }
 
 func newSandboxChallengeHub() *sandboxChallengeHub {
-	return &sandboxChallengeHub{items: map[string]*sandboxChallenge{}}
+	return &sandboxChallengeHub{
+		items:       map[string]*sandboxChallenge{},
+		autoApprove: map[string]time.Time{},
+	}
+}
+
+func autoApproveKey(openID, conversationID string) string {
+	openID = strings.TrimSpace(openID)
+	conversationID = strings.TrimSpace(conversationID)
+	if openID == "" || conversationID == "" {
+		return ""
+	}
+	return openID + "\x00" + conversationID
+}
+
+func (h *sandboxChallengeHub) GrantAutoApprove(openID, conversationID string, ttl time.Duration) {
+	key := autoApproveKey(openID, conversationID)
+	if key == "" {
+		return
+	}
+	if ttl <= 0 {
+		ttl = 24 * time.Hour
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := time.Now()
+	for k, exp := range h.autoApprove {
+		if now.After(exp) {
+			delete(h.autoApprove, k)
+		}
+	}
+	h.autoApprove[key] = now.Add(ttl)
+}
+
+func (h *sandboxChallengeHub) HasAutoApprove(openID, conversationID string) bool {
+	key := autoApproveKey(openID, conversationID)
+	if key == "" {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	exp, ok := h.autoApprove[key]
+	if !ok {
+		return false
+	}
+	if time.Now().After(exp) {
+		delete(h.autoApprove, key)
+		return false
+	}
+	return true
 }
 
 func (h *sandboxChallengeHub) Create(ch *sandboxChallenge) {
@@ -189,6 +239,16 @@ func (s *Server) createSandboxChallenge(w http.ResponseWriter, r *http.Request) 
 		} else {
 			title = "高危操作审批"
 		}
+	}
+
+	if kind == "approval" && s.challenges.HasAutoApprove(claims.OpenID, claims.ConversationID) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id":         uuid.NewString(),
+			"status":     "approved",
+			"decided_by": claims.OpenID,
+			"reason":     "auto-approved for session",
+		})
+		return
 	}
 
 	ch := &sandboxChallenge{

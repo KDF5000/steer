@@ -184,19 +184,27 @@ func (m *integrationManager) handleFeishuCardAction(ctx context.Context, integra
 	if err := json.Unmarshal(card.Context, &snapshot); err != nil {
 		return err
 	}
-	if action == "approve_challenge" || action == "reject_challenge" {
+	if action == "approve_challenge" || action == "approve_challenge_all" || action == "reject_challenge" {
 		if card.Kind != "challenge" || snapshot.ChallengeID == "" {
 			return fmt.Errorf("授权卡片操作无效")
 		}
 		if snapshot.InitiatorOpenID != "" && event.Operator.OpenID != snapshot.InitiatorOpenID {
 			return fmt.Errorf("仅任务发起人本人可以操作此授权卡片")
 		}
-		approved := action == "approve_challenge"
+		allowAll := action == "approve_challenge_all" && snapshot.ChallengeKind == "approval"
+		approved := action == "approve_challenge" || allowAll
+		if allowAll {
+			m.server.challenges.GrantAutoApprove(snapshot.InitiatorOpenID, snapshot.ConversationID, 24*time.Hour)
+		}
 		ch, resolveErr := m.server.challenges.Resolve(snapshot.ChallengeID, approved, event.Operator.OpenID)
 		if resolveErr != nil {
 			return resolveErr
 		}
 		_, _ = m.server.store.ConsumeIntegrationCard(ctx, card.ID)
+		cardStatus := ch.Status
+		if allowAll && ch.Status == "approved" {
+			cardStatus = "approved_all"
+		}
 		updated := feishuChallengeCard(
 			card.ID,
 			snapshot.ChallengeKind,
@@ -205,7 +213,7 @@ func (m *integrationManager) handleFeishuCardAction(ctx context.Context, integra
 			snapshot.ChallengeSummary,
 			snapshot.ChallengeAuthURL,
 			snapshot.InitiatorOpenID,
-			ch.Status,
+			cardStatus,
 			ch.DecidedBy,
 		)
 		// Retry once on Feishu card patch rate-limit (230429); if patch still

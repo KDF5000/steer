@@ -50,6 +50,9 @@ func feishuChallengeCard(token, kind, title, provider, summary, authURL, initiat
 	if status == "approved" {
 		template = "green"
 		subtitle = "已通过"
+	} else if status == "approved_all" {
+		template = "green"
+		subtitle = "已通过（本会话全部放行）"
 	} else if status == "rejected" {
 		template = "red"
 		subtitle = "已拒绝"
@@ -62,7 +65,7 @@ func feishuChallengeCard(token, kind, title, provider, summary, authURL, initiat
 	if kind == "url" {
 		md.WriteString(summary)
 	} else {
-		fmt.Fprintf(&md, "```\n%s\n```", summary)
+		md.WriteString(formatFeishuApprovalSummary(summary))
 	}
 
 	var metaParts []string
@@ -100,6 +103,8 @@ func feishuChallengeCard(token, kind, title, provider, summary, authURL, initiat
 	switch status {
 	case "approved":
 		elements = append(elements, feishuElement{"tag": "hr"}, feishuMarkdown("✅ **已批准并继续执行**"))
+	case "approved_all":
+		elements = append(elements, feishuElement{"tag": "hr"}, feishuMarkdown("✅ **已批准，本会话后续非白名单命令将自动放行**"))
 	case "rejected":
 		elements = append(elements, feishuElement{"tag": "hr"}, feishuMarkdown("❌ **已拒绝**"))
 	case "expired":
@@ -135,10 +140,17 @@ func feishuChallengeCard(token, kind, title, provider, summary, authURL, initiat
 		} else {
 			approveBtn := feishuElement{
 				"tag":       "button",
-				"text":      feishuText("批准执行"),
+				"text":      feishuText("批准本次"),
 				"type":      "primary_filled",
 				"size":      "medium",
 				"behaviors": feishuCallback("approve_challenge", token),
+			}
+			allowAllBtn := feishuElement{
+				"tag":       "button",
+				"text":      feishuText("本会话全部允许"),
+				"type":      "primary",
+				"size":      "medium",
+				"behaviors": feishuCallback("approve_challenge_all", token),
 			}
 			rejectBtn := feishuElement{
 				"tag":       "button",
@@ -147,7 +159,7 @@ func feishuChallengeCard(token, kind, title, provider, summary, authURL, initiat
 				"size":      "medium",
 				"behaviors": feishuCallback("reject_challenge", token),
 			}
-			elements = append(elements, buttonRow(approveBtn, rejectBtn))
+			elements = append(elements, buttonRow(approveBtn, allowAllBtn, rejectBtn))
 		}
 	}
 
@@ -163,6 +175,69 @@ func feishuChallengeCard(token, kind, title, provider, summary, authURL, initiat
 	}
 	encoded, _ := json.Marshal(card)
 	return string(encoded)
+}
+
+func escapeFeishuMarkdown(s string) string {
+	r := strings.NewReplacer(
+		`\`, `\\`,
+		`*`, `\*`,
+		`_`, `\_`,
+		"`", "\\`",
+		`~`, `\~`,
+		`[`, `\[`,
+		`]`, `\]`,
+		`<`, `\<`,
+		`>`, `\>`,
+	)
+	return r.Replace(s)
+}
+
+func formatFeishuApprovalSummary(summary string) string {
+	lines := strings.Split(strings.TrimSpace(summary), "\n")
+	var out []string
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		key, val, ok := splitApprovalKV(line)
+		if ok {
+			switch key {
+			case "目标主机", "Host", "Target":
+				if !strings.Contains(val, "`") {
+					out = append(out, fmt.Sprintf("**%s**：`%s`", escapeFeishuMarkdown(key), val))
+				} else {
+					out = append(out, fmt.Sprintf("**%s**：%s", escapeFeishuMarkdown(key), escapeFeishuMarkdown(val)))
+				}
+			case "命令", "Command":
+				out = append(out, fmt.Sprintf("**%s**：\n> %s", escapeFeishuMarkdown(key), escapeFeishuMarkdown(val)))
+			default:
+				out = append(out, fmt.Sprintf("**%s**：%s", escapeFeishuMarkdown(key), escapeFeishuMarkdown(val)))
+			}
+		} else {
+			out = append(out, "> "+escapeFeishuMarkdown(line))
+		}
+	}
+	if len(out) == 0 {
+		return escapeFeishuMarkdown(summary)
+	}
+	return strings.Join(out, "\n")
+}
+
+func splitApprovalKV(line string) (string, string, bool) {
+	for _, sep := range []string{"：", ":"} {
+		idx := strings.Index(line, sep)
+		if idx <= 0 {
+			continue
+		}
+		key := strings.TrimSpace(line[:idx])
+		val := strings.TrimSpace(line[idx+len(sep):])
+		if key == "" || val == "" || strings.ContainsAny(key, " \t/\\") || utf8.RuneCountInString(key) > 12 {
+			continue
+		}
+		return key, val, true
+	}
+	return "", "", false
 }
 
 func feishuButton(label, action, token string) feishuElement {
