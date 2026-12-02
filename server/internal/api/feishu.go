@@ -37,10 +37,16 @@ type integrationManager struct {
 	ctx         context.Context
 	connections map[string]*runningIntegration
 	workers     map[string]context.Context
+	queues      map[string]*feishuConvQueue
 }
 
 func newIntegrationManager(server *Server) *integrationManager {
-	return &integrationManager{server: server, connections: map[string]*runningIntegration{}, workers: map[string]context.Context{}}
+	return &integrationManager{
+		server:      server,
+		connections: map[string]*runningIntegration{},
+		workers:     map[string]context.Context{},
+		queues:      map[string]*feishuConvQueue{},
+	}
 }
 
 func (s *Server) StartIntegrations(ctx context.Context) error {
@@ -649,11 +655,6 @@ func (m *integrationManager) processMessage(ctx context.Context, integration sto
 		fail(conversationErr)
 		return
 	}
-	chatDefault, chatDefaultErr := m.server.store.IntegrationConversation(ctx, integration.ID, msg.ChatID, feishuChatProjectThreadKey)
-	if chatDefaultErr != nil && !errors.Is(chatDefaultErr, store.ErrNotFound) {
-		fail(chatDefaultErr)
-		return
-	}
 	if command == "/new" {
 		if conversationErr == nil && conversation.ActiveTaskID != nil {
 			task, taskErr := m.server.store.Task(ctx, integration.WorkspaceID, *conversation.ActiveTaskID)
@@ -778,6 +779,48 @@ func (m *integrationManager) processMessage(ctx context.Context, integration sto
 		_ = m.server.store.UpdateIntegrationEvent(context.Background(), integration.ID, eventID, "succeeded", taskConversation.ActiveTaskID, nil)
 		return
 	}
+	m.enqueueOrRunFeishuTask(feishuQueuedTask{
+		ctx:         ctx,
+		integration: integration,
+		apiClient:   apiClient,
+		bot:         bot,
+		msg:         msg,
+		eventID:     eventID,
+		threadKey:   threadKey,
+		prompt:      prompt,
+	})
+}
+
+func (m *integrationManager) executeFeishuTaskMessage(item feishuQueuedTask) {
+	ctx := item.ctx
+	integration := item.integration
+	apiClient := item.apiClient
+	bot := item.bot
+	msg := item.msg
+	eventID := item.eventID
+	threadKey := item.threadKey
+	prompt := item.prompt
+
+	fail := func(err error) {
+		if ctx.Err() != nil {
+			return
+		}
+		message := err.Error()
+		_ = m.server.store.UpdateIntegrationEvent(context.Background(), integration.ID, eventID, "failed", nil, &message)
+		_, _ = m.sendFeishuReply(context.Background(), integration, apiClient, bot, msg, threadKey, &channeltypes.SendInput{ChatID: msg.ChatID, ReplyMessageID: msg.MessageID, Text: "任务处理失败：" + message})
+	}
+
+	conversation, conversationErr := m.server.store.IntegrationConversation(ctx, integration.ID, msg.ChatID, threadKey)
+	if conversationErr != nil && !errors.Is(conversationErr, store.ErrNotFound) {
+		fail(conversationErr)
+		return
+	}
+	chatDefault, chatDefaultErr := m.server.store.IntegrationConversation(ctx, integration.ID, msg.ChatID, feishuChatProjectThreadKey)
+	if chatDefaultErr != nil && !errors.Is(chatDefaultErr, store.ErrNotFound) {
+		fail(chatDefaultErr)
+		return
+	}
+
 	var parentContext *feishuMessageContext
 	if parentID := feishuReplyContextID(msg, conversation); parentID != "" {
 		parent, err := fetchFeishuMessageContext(ctx, apiClient, parentID)
@@ -855,11 +898,31 @@ func (m *integrationManager) processMessage(ctx context.Context, integration sto
 		request.SessionID = &conversation.ConversationID
 	}
 	request.Metadata, _ = json.Marshal(map[string]string{"provider": "feishu", "integrationId": integration.ID, "eventId": eventID, "messageId": msg.MessageID, "chatId": msg.ChatID, "senderId": msg.UserID})
-	result, _, err := m.server.submitConversationTask(ctx, integration.WorkspaceID, request, attachments, "feishu")
-	if err != nil {
-		fail(err)
-		return
+
+	var result submittedTask
+	notifiedBusy := false
+	for {
+		result, _, err = m.server.submitConversationTask(ctx, integration.WorkspaceID, request, attachments, "feishu")
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, store.ErrConversationBusy) {
+			fail(err)
+			return
+		}
+		if !notifiedBusy {
+			notifiedBusy = true
+			_, _ = m.sendFeishuReply(context.Background(), integration, apiClient, bot, msg, threadKey, &channeltypes.SendInput{
+				ChatID:         msg.ChatID,
+				ReplyMessageID: msg.MessageID,
+				Text:           "⏳ 当前会话有任务正在执行，已加入排队，完成后将自动执行。",
+			})
+		}
+		if waitErr := m.waitWhileConversationBusy(ctx, 2*time.Second); waitErr != nil {
+			return
+		}
 	}
+
 	taskID := result.Task.ID
 	_ = m.server.store.UpdateIntegrationEvent(context.Background(), integration.ID, eventID, "running", &taskID, nil)
 	_ = m.server.store.SaveIntegrationConversation(context.Background(), store.IntegrationConversation{IntegrationID: integration.ID, ChatID: msg.ChatID, ThreadKey: threadKey, ConversationID: result.Task.ConversationID, ActiveTaskID: &taskID, ProjectID: selectedProjectID})
