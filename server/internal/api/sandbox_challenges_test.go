@@ -88,6 +88,25 @@ func TestFeishuChallengeCardFormats(t *testing.T) {
 	if strings.Contains(doneAllJSON, "approve_challenge") || !strings.Contains(doneAllJSON, "本会话后续非白名单命令将自动放行") {
 		t.Fatalf("expected approved_all status text: %s", doneAllJSON)
 	}
+
+	// Long path list should collapse into concise preview + collapsible_panel.
+	longPaths := "目标主机：tiger@fdbd:dc07:3:8::25\n原因：命令 \"bash\" 不在只读白名单内\n命令：bash -s -- --start 2026-12-03 --end 2026-12-03 -- " +
+		"/opt/tiger/bytestore/rootserver/byterpc.log.ERROR.001 " +
+		"/opt/tiger/bytestore/rootserver/byterpc.log.ERROR.002 " +
+		"/opt/tiger/bytestore/rootserver/byterpc.log.ERROR.003 " +
+		"/opt/tiger/bytestore/rootserver/byterpc.log.ERROR.004 " +
+		"/opt/tiger/bytestore/rootserver/byterpc.log.ERROR.005"
+	longCard := feishuChallengeCard("card-long", "approval", "线上主机操作审批", "ssh", longPaths, "", "ou_alice", "pending", "")
+	if !strings.Contains(longCard, "等共 5 个路径") || !strings.Contains(longCard, "collapsible_panel") {
+		t.Fatalf("expected collapsed path preview and collapsible_panel: %s", longCard)
+	}
+
+	// Multi-line python script should highlight first meaningful line and fold full script.
+	pySummary := "目标主机：tiger@host1\n原因：命令 \"python3\" 不在只读白名单内\n命令：python3 -c '\nimport os\nimport sys\n# comment\nprint(os.listdir(\"/tmp\"))\n'"
+	pyCard := feishuChallengeCard("card-py", "approval", "线上主机操作审批", "ssh", pySummary, "", "ou_alice", "pending", "")
+	if !strings.Contains(pyCard, "内联脚本") || !strings.Contains(pyCard, "print(os.listdir") || !strings.Contains(pyCard, "查看完整脚本") {
+		t.Fatalf("expected python script highlight and collapsible panel: %s", pyCard)
+	}
 }
 
 func TestSandboxChallengeHubAutoApprove(t *testing.T) {

@@ -61,11 +61,31 @@ func feishuChallengeCard(token, kind, title, provider, summary, authURL, initiat
 		subtitle = "已超时"
 	}
 
-	var md strings.Builder
+	var elements []feishuElement
 	if kind == "url" {
-		md.WriteString(summary)
+		elements = append(elements, feishuMarkdown(summary))
 	} else {
-		md.WriteString(formatFeishuApprovalSummary(summary))
+		summaryMD, fullCmd, fullLabel := formatFeishuApprovalSummaryWithDetail(summary)
+		elements = append(elements, feishuMarkdown(summaryMD))
+		if fullCmd != "" {
+			elements = append(elements, feishuElement{
+				"tag":              "collapsible_panel",
+				"element_id":       "approval_full_command",
+				"expanded":         false,
+				"vertical_spacing": "4px",
+				"padding":          "4px 8px",
+				"header": feishuElement{
+					"title":               feishuText(fullLabel),
+					"width":               "fill",
+					"icon":                feishuElement{"tag": "standard_icon", "token": "right-small-ccm_outlined", "size": "16px 16px"},
+					"icon_position":       "follow_text",
+					"icon_expanded_angle": 90,
+				},
+				"elements": []feishuElement{
+					feishuMarkdown(escapeFeishuMarkdown(feishuLimit(fullCmd, 4000))),
+				},
+			})
+		}
 	}
 
 	var metaParts []string
@@ -77,10 +97,7 @@ func feishuChallengeCard(token, kind, title, provider, summary, authURL, initiat
 	}
 	metaParts = append(metaParts, "仅本人可操作")
 
-	elements := []feishuElement{
-		feishuMarkdown(md.String()),
-		feishuMarkdown("<font color='grey'>" + strings.Join(metaParts, "  ·  ") + "</font>"),
-	}
+	elements = append(elements, feishuMarkdown("<font color='grey'>"+strings.Join(metaParts, "  ·  ")+"</font>"))
 
 	buttonRow := func(btns ...feishuElement) feishuElement {
 		cols := make([]feishuElement, 0, len(btns))
@@ -193,10 +210,15 @@ func escapeFeishuMarkdown(s string) string {
 }
 
 func formatFeishuApprovalSummary(summary string) string {
+	md, _, _ := formatFeishuApprovalSummaryWithDetail(summary)
+	return md
+}
+
+func formatFeishuApprovalSummaryWithDetail(summary string) (md string, fullCmd string, fullLabel string) {
 	lines := strings.Split(strings.TrimSpace(summary), "\n")
 	var out []string
-	for _, raw := range lines {
-		line := strings.TrimSpace(raw)
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
 		if line == "" {
 			continue
 		}
@@ -210,18 +232,140 @@ func formatFeishuApprovalSummary(summary string) string {
 					out = append(out, fmt.Sprintf("**%s**：%s", escapeFeishuMarkdown(key), escapeFeishuMarkdown(val)))
 				}
 			case "命令", "Command":
-				out = append(out, fmt.Sprintf("**%s**：\n> %s", escapeFeishuMarkdown(key), escapeFeishuMarkdown(val)))
+				// Everything after "命令：" (including any remaining lines of a
+				// multi-line script) belongs to the command payload.
+				cmdParts := []string{val}
+				if i+1 < len(lines) {
+					cmdParts = append(cmdParts, lines[i+1:]...)
+				}
+				rawCmd := strings.TrimSpace(strings.Join(cmdParts, "\n"))
+				preview, detail, label := summarizeApprovalCommand(rawCmd)
+				out = append(out, fmt.Sprintf("**%s**：\n> %s", escapeFeishuMarkdown(key), escapeFeishuMarkdown(preview)))
+				fullCmd = detail
+				fullLabel = label
+				i = len(lines) // consumed remaining lines
 			default:
 				out = append(out, fmt.Sprintf("**%s**：%s", escapeFeishuMarkdown(key), escapeFeishuMarkdown(val)))
 			}
 		} else {
-			out = append(out, "> "+escapeFeishuMarkdown(line))
+			rest := strings.TrimSpace(strings.Join(lines[i:], "\n"))
+			preview, detail, label := summarizeApprovalCommand(rest)
+			out = append(out, "> "+escapeFeishuMarkdown(preview))
+			if fullCmd == "" && detail != "" {
+				fullCmd = detail
+				fullLabel = label
+			}
+			break
 		}
 	}
 	if len(out) == 0 {
-		return escapeFeishuMarkdown(summary)
+		return escapeFeishuMarkdown(summary), "", ""
 	}
-	return strings.Join(out, "\n")
+	return strings.Join(out, "\n"), fullCmd, fullLabel
+}
+
+func summarizeApprovalCommand(raw string) (preview string, fullCmd string, fullLabel string) {
+	cmd := strings.TrimSpace(raw)
+	if cmd == "" {
+		return "", "", ""
+	}
+	lines := strings.Split(cmd, "\n")
+	lineCount := len(lines)
+	runeCount := utf8.RuneCountInString(cmd)
+
+	if lineCount == 1 && runeCount <= 180 {
+		return cmd, "", ""
+	}
+
+	if lineCount > 1 {
+		fullLabel = fmt.Sprintf("查看完整脚本（%d 行，%d 字符）", lineCount, runeCount)
+	} else {
+		fullLabel = fmt.Sprintf("查看完整命令（共 %d 字符）", runeCount)
+	}
+
+	// 1. Inline interpreter scripts (python/python3/perl/node/bash/sh -c/-e).
+	lower := strings.ToLower(cmd)
+	for _, prefix := range []string{"python3 -c", "python -c", "bash -c", "sh -c", "node -e", "perl -e"} {
+		if strings.HasPrefix(lower, prefix) {
+			snippet := extractInlineScriptHighlight(cmd[len(prefix):])
+			if snippet != "" {
+				preview = fmt.Sprintf("%s %s", cmd[:len(prefix)], snippet)
+			} else {
+				preview = fmt.Sprintf("%s <内联脚本>", cmd[:len(prefix)])
+			}
+			preview = truncateRunes(preview, 140)
+			if lineCount > 1 {
+				preview += fmt.Sprintf("（内联脚本，共 %d 行 / %d 字符）", lineCount, runeCount)
+			} else {
+				preview += fmt.Sprintf("（内联脚本，共 %d 字符）", runeCount)
+			}
+			return preview, cmd, fullLabel
+		}
+	}
+
+	// 2. Single-line commands with many repeated path arguments (e.g. log file lists).
+	if lineCount == 1 {
+		fields := strings.Fields(cmd)
+		var kept []string
+		pathCount := 0
+		firstPath := ""
+		for _, f := range fields {
+			isPath := strings.HasPrefix(f, "/") && len(f) > 12
+			if isPath {
+				pathCount++
+				if pathCount == 1 {
+					firstPath = f
+					kept = append(kept, f)
+				}
+				continue
+			}
+			if pathCount == 0 {
+				kept = append(kept, f)
+			}
+		}
+		if pathCount >= 4 && firstPath != "" {
+			preview = truncateRunes(strings.Join(kept, " "), 160) + fmt.Sprintf(" 等共 %d 个路径", pathCount)
+			return preview, cmd, fullLabel
+		}
+	}
+
+	// 3. Generic long or multi-line command: first non-empty line, bounded.
+	firstLine := ""
+	for _, l := range lines {
+		if t := strings.TrimSpace(l); t != "" {
+			firstLine = t
+			break
+		}
+	}
+	if firstLine == "" {
+		firstLine = cmd
+	}
+	preview = truncateRunes(firstLine, 160)
+	if lineCount > 1 {
+		preview += fmt.Sprintf("（共 %d 行，%d 字符）", lineCount, runeCount)
+	}
+	return preview, cmd, fullLabel
+}
+
+func extractInlineScriptHighlight(body string) string {
+	trimmed := strings.TrimSpace(body)
+	trimmed = strings.Trim(trimmed, `"'`)
+	for _, rawLine := range strings.Split(trimmed, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "import ") || strings.HasPrefix(line, "from ") {
+			continue
+		}
+		return line
+	}
+	return strings.TrimSpace(strings.Split(trimmed, "\n")[0])
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:maxRunes]) + "…"
 }
 
 func splitApprovalKV(line string) (string, string, bool) {
