@@ -354,12 +354,50 @@ func (m *integrationManager) sendFeishuChallengeCard(ctx context.Context, ch *sa
 		return err
 	}
 	content := feishuChallengeCard(card.ID, ch.Kind, ch.Title, ch.Provider, ch.Summary, ch.AuthURL, ch.InitiatorOpenID, "pending", "")
-	result, err := running.channel.Send(ctx, &channeltypes.SendInput{
-		ChatID: conv.ChatID,
-		Card:   content,
-	})
+	var result *channeltypes.SendResult
+	if replyTarget := m.feishuChallengeReplyTarget(ctx, running.integration, conv); replyTarget != "" && running.client != nil {
+		replyMsg := &channeltypes.NormalizedMessage{
+			MessageID: replyTarget,
+			ChatID:    conv.ChatID,
+			ChatType:  "group",
+		}
+		result, err = m.sendFeishuReply(ctx, running.integration, running.client, running.channel, replyMsg, conv.ThreadKey, &channeltypes.SendInput{
+			ChatID:         conv.ChatID,
+			ReplyMessageID: replyTarget,
+			Card:           content,
+		})
+	} else {
+		result, err = running.channel.Send(ctx, &channeltypes.SendInput{
+			ChatID: conv.ChatID,
+			Card:   content,
+		})
+	}
 	if err != nil {
 		return err
 	}
 	return m.server.store.BindIntegrationCardMessage(ctx, card.ID, result.MessageID)
+}
+
+func (m *integrationManager) feishuChallengeReplyTarget(ctx context.Context, integration store.WorkspaceIntegration, conv store.IntegrationConversation) string {
+	threadKey := strings.TrimSpace(conv.ThreadKey)
+	if threadKey == "" || threadKey == "p2p" {
+		return ""
+	}
+	if strings.HasPrefix(threadKey, "thread:") {
+		candidate := strings.TrimSpace(strings.TrimPrefix(threadKey, "thread:"))
+		if strings.HasPrefix(candidate, "om_") {
+			return candidate
+		}
+	}
+	if conv.ActiveTaskID != nil && integration.WorkspaceID != "" && m.server != nil && m.server.store != nil {
+		if task, err := m.server.store.Task(ctx, integration.WorkspaceID, *conv.ActiveTaskID); err == nil && len(task.Metadata) > 0 {
+			var meta struct {
+				MessageID string `json:"messageId"`
+			}
+			if json.Unmarshal(task.Metadata, &meta) == nil && strings.TrimSpace(meta.MessageID) != "" {
+				return strings.TrimSpace(meta.MessageID)
+			}
+		}
+	}
+	return ""
 }

@@ -27,8 +27,10 @@ import (
 )
 
 type runningIntegration struct {
-	cancel  context.CancelFunc
-	channel channeltypes.Channel
+	cancel      context.CancelFunc
+	channel     channeltypes.Channel
+	client      *lark.Client
+	integration store.WorkspaceIntegration
 }
 
 type integrationManager struct {
@@ -123,7 +125,7 @@ func (m *integrationManager) start(parent context.Context, id string) {
 	requireMention := true
 	bot := channel.NewChannel(apiClient, wsClient, channeltypes.WithPolicyConfig(channeltypes.PolicyConfig{RequireMention: &requireMention}))
 	ctx, cancel := context.WithCancel(parent)
-	running := &runningIntegration{cancel: cancel, channel: bot}
+	running := &runningIntegration{cancel: cancel, channel: bot, client: apiClient, integration: item}
 	m.mu.Lock()
 	if _, exists := m.connections[id]; exists {
 		m.mu.Unlock()

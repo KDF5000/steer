@@ -1,10 +1,13 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/KDF5000/steer/server/internal/store"
 )
 
 func TestSandboxChallengeHubResolve(t *testing.T) {
@@ -123,5 +126,18 @@ func TestSandboxChallengeHubAutoApprove(t *testing.T) {
 	}
 	if hub.HasAutoApprove("ou_bob", "conv_1") {
 		t.Fatal("grant must be scoped to initiator")
+	}
+}
+
+func TestFeishuChallengeReplyTarget(t *testing.T) {
+	m := newIntegrationManager(nil)
+	if got := m.feishuChallengeReplyTarget(context.Background(), store.WorkspaceIntegration{}, store.IntegrationConversation{ThreadKey: "p2p"}); got != "" {
+		t.Fatalf("p2p should not target a thread message, got %q", got)
+	}
+	if got := m.feishuChallengeReplyTarget(context.Background(), store.WorkspaceIntegration{}, store.IntegrationConversation{ThreadKey: "thread:om_root123"}); got != "om_root123" {
+		t.Fatalf("expected om_root123, got %q", got)
+	}
+	if got := m.feishuChallengeReplyTarget(context.Background(), store.WorkspaceIntegration{}, store.IntegrationConversation{ThreadKey: "thread:omt_non_msg"}); got != "" {
+		t.Fatalf("expected empty fallback without store, got %q", got)
 	}
 }
