@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Steer · 持续验证（Continuous Verification）· 双方案原型对比</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="proto-bar">
+    <div class="proto-left">
+      <span class="brandmark">S</span>
+      <strong>Steer</strong>
+      <span class="tag purple">交互原型对比</span>
+      <span class="small muted">Continuous Verification（通用产品能力 · ByteStore 2.0 首个租户）</span>
+    </div>
+    <nav class="proto-nav">
+      <a href="index.html" class="active">方案对比</a>
+      <a href="a.html">方案 A · 项目工作台</a>
+      <a href="b.html">方案 B · 看护指挥台</a>
+    </nav>
+  </header>
+
+  <main class="gallery">
+    <p class="eyebrow">Steer Product Prototype</p>
+    <h1>AI 时代的代码持续验证：<br>两套交互方案对比</h1>
+    <p class="gallery-intro">
+      Steer 保持<strong>通用平台定位</strong>（以 Skill Package 契约适配任意项目，暂不耦合 MR Review，直接以 Git 变更窗口驱动）。两套原型共享完全一致的后端能力与 6 阶段验证状态机，核心差异在于<strong>“如何组织日常测试治理与异常介入”</strong>。
+    </p>
+
+    <div class="gallery-grid">
+      <article class="concept-card">
+        <div class="concept-preview">
+          <div class="wireframe-row">
+            <div class="wf-col" style="width:28%;">
+              <div class="wf-bar dark"></div>
+              <div class="wf-bar purple" style="height:20px;"></div>
+              <div class="wf-bar" style="height:18px;"></div>
+              <div class="wf-bar" style="height:18px;"></div>
+            </div>
+            <div class="wf-col" style="flex:1;">
+              <div class="wf-bar dark" style="width:45%;"></div>
+              <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:4px;">
+                <div class="wf-bar ok" style="height:16px;"></div>
+                <div class="wf-bar ok" style="height:16px;"></div>
+                <div class="wf-bar ok" style="height:16px;"></div>
+                <div class="wf-bar err" style="height:16px;"></div>
+                <div class="wf-bar purple" style="height:16px;"></div>
+                <div class="wf-bar" style="height:16px;"></div>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;flex:1;">
+                <div class="wf-bar" style="height:100%;"></div>
+                <div class="wf-bar err" style="height:100%;"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="concept-body">
+          <span class="tag purple" style="align-self:flex-start;">方案 A · Suite / 项目中心（3-Tab 优化版）</span>
+          <h2>项目验证工作台</h2>
+          <p>以单个 Verification Suite 为中心，清晰拆分为<strong>「1. Skill 适配」「2. 运行总览」「3. 运行记录（点开详情）」</strong>三个独立 Tab，信息层次更干净。</p>
+          <ul class="concept-bullets">
+            <li><strong>Skill 适配</strong>：集中配置调度、6 插槽流程与白名单护栏</li>
+            <li><strong>运行总览</strong>：聚焦水位线、核心指标趋势与最新 Run 摘要</li>
+            <li><strong>运行记录</strong>：表格筛选历史 Run，点击任意一行钻取完整诊断详情</li>
+          </ul>
+          <div class="concept-actions">
+            <a href="a.html" class="btn primary full">体验方案 A（可交互）</a>
+          </div>
+        </div>
+      </article>
+
+      <article class="concept-card">
+        <div class="concept-preview">
+          <div class="wireframe-row">
+            <div class="wf-col" style="width:27%;">
+              <div class="wf-bar err" style="height:26px;"></div>
+              <div class="wf-bar ok" style="height:22px;"></div>
+              <div class="wf-bar ok" style="height:22px;"></div>
+              <div class="wf-bar purple" style="height:22px;"></div>
+            </div>
+            <div class="wf-col" style="width:41%;">
+              <div class="wf-bar dark" style="width:60%;"></div>
+              <div class="wf-bar err" style="height:34px;"></div>
+              <div class="wf-bar" style="height:24px;"></div>
+              <div class="wf-bar" style="height:24px;"></div>
+            </div>
+            <div class="wf-col" style="flex:1;background:#fafafe;border-color:#d8d9f8;">
+              <div class="wf-bar purple" style="width:70%;height:12px;"></div>
+              <div class="wf-bar" style="height:34px;"></div>
+              <div class="wf-bar purple" style="height:24px;"></div>
+              <div class="wf-bar dark" style="margin-top:auto;height:16px;width:100%;"></div>
+            </div>
+          </div>
+        </div>
+        <div class="concept-body">
+          <span class="tag" style="align-self:flex-start;">方案 B · Chat-first 看护分诊</span>
+          <h2>持续看护指挥台</h2>
+          <p>以跨项目 Run 队列与异常分诊收件箱为核心，右侧常驻 <strong>Steer Chat-first 看护 Agent</strong>，出问题时边看证据链边直接对话追问与下发动作。</p>
+          <ul class="concept-bullets">
+            <li>强贴合 Steer 原生 <strong>Chat-first</strong> 心智，零割裂接入现有会话体系</li>
+            <li>适合同时看护多个项目/集群的值班视角，<strong>高优突出“需介入/已冻结现场”</strong></li>
+            <li>可在右侧直接让 Guardian Agent 解释归因、发起回滚复测或起草补测 MR</li>
+          </ul>
+          <div class="concept-actions">
+            <a href="b.html" class="btn primary full">体验方案 B（可交互）</a>
+          </div>
+        </div>
+      </article>
+    </div>
+
+    <h3 style="margin:0 0 12px;font-size:16px;">两套方案关键维度对比</h3>
+    <table class="compare-table">
+      <thead>
+        <tr>
+          <th style="width:18%;">对比维度</th>
+          <th style="width:41%;">方案 A · 项目验证工作台</th>
+          <th style="width:41%;">方案 B · 持续看护指挥台</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>核心心智</strong></td>
+          <td>工程看板 / 质量中台（按 Suite 深度钻取）</td>
+          <td>异常分诊收件箱 + Chat-first Agent 协作</td>
+        </tr>
+        <tr>
+          <td><strong>最适合角色</strong></td>
+          <td>核心系统（如 ByteStore）的研发 & 质量负责人</td>
+          <td>看护多套服务/多集群的团队、值班排障视角</td>
+        </tr>
+        <tr>
+          <td><strong>趋势与配置可见性</strong></td>
+          <td><strong>高</strong>：水位线、指标趋势、Skill 插槽一屏直达</td>
+          <td>中：聚焦当前 Run 证据与排障，配置收纳在抽屉/子页</td>
+        </tr>
+        <tr>
+          <td><strong>AI 交互深度</strong></td>
+          <td>结构化按钮触发（一键回滚复测 / 审批补测 MR）</td>
+          <td><strong>高</strong>：右侧实时对话追问，可连续下发诊断与补测指令</td>
+        </tr>
+        <tr>
+          <td><strong>融合可能性</strong></td>
+          <td colspan="2">两者后端模型完全一致；也可采用 <strong>A 为主视图 + B 的右侧 Agent 抽屉按需滑出</strong> 的混合形态。</td>
+        </tr>
+      </tbody>
+    </table>
+  </main>
+</body>
+</html>

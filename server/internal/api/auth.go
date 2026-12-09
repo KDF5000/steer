@@ -541,6 +541,13 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/verification/monitor-ingest/") {
+			id := strings.TrimPrefix(r.URL.Path, "/api/v1/verification/monitor-ingest/")
+			if id != "" && !strings.Contains(id, "/") {
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
 		if isRelayInstallRequest(r) {
 			next.ServeHTTP(w, r)
 			return

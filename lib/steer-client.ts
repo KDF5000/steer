@@ -811,6 +811,10 @@ const streamRunEvents = (
   );
 
 export const steer = {
+  verificationMonitors: () =>
+    request<{
+      monitors: { suiteId: string; lastSeenAt: string; snapshot: unknown }[];
+    }>('/verification/monitors'),
   setWorkspace: (workspaceId: string) => {
     selectedWorkspaceId = workspaceId;
     collaborationScope = '';
@@ -1135,7 +1139,8 @@ export const steer = {
       method: 'PUT',
       body: JSON.stringify({ capacity }),
     }),
-  bootstrap: () => request<Bootstrap>('/bootstrap'),
+  bootstrap: (signal?: AbortSignal) =>
+    request<Bootstrap>('/bootstrap', { signal }),
   inspectWorkspace: (
     runId: string,
     operation: 'list' | 'read' | 'diff' | 'git-status',
@@ -1623,4 +1628,330 @@ export const steer = {
     request<RelayRun>(`/tasks/${encodeURIComponent(id)}/cancel`, {
       method: 'POST',
     }),
+  verificationSuites: (signal?: AbortSignal) =>
+    request<{ suites: VerificationSuiteRecord[] }>('/verification/suites', {
+      signal,
+    }),
+  verificationSuite: (id: string, signal?: AbortSignal) =>
+    request<VerificationSuiteRecord>(
+      `/verification/suites/${encodeURIComponent(id)}`,
+      { signal },
+    ),
+  createVerificationSuite: (input: VerificationSuiteInput) =>
+    request<VerificationSuiteRecord>('/verification/suites', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  updateVerificationSuite: (
+    id: string,
+    input: Partial<VerificationSuiteInput>,
+  ) =>
+    request<VerificationSuiteRecord>(
+      `/verification/suites/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(input),
+      },
+    ),
+  deleteVerificationSuite: (id: string) =>
+    request<{ deleted: boolean }>(
+      `/verification/suites/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
+  unfreezeVerificationSuite: (id: string) =>
+    request<VerificationSuiteRecord>(
+      `/verification/suites/${encodeURIComponent(id)}/unfreeze`,
+      { method: 'POST' },
+    ),
+  verificationRuns: (suiteId: string, limit = 30, signal?: AbortSignal) =>
+    request<{ runs: VerificationRunRecord[] }>(
+      `/verification/suites/${encodeURIComponent(suiteId)}/runs?limit=${limit}`,
+      { signal },
+    ),
+  verificationRun: (runId: string, signal?: AbortSignal) =>
+    request<VerificationRunRecord>(
+      `/verification/runs/${encodeURIComponent(runId)}`,
+      { signal },
+    ),
+  triggerVerificationRun: (
+    suiteId: string,
+    input: TriggerVerificationRunInput,
+  ) =>
+    request<VerificationRunRecord>(
+      `/verification/suites/${encodeURIComponent(suiteId)}/runs`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+    ),
+  cancelVerificationRun: (runId: string) =>
+    request<{ cancelled: boolean; status?: string; runId: string }>(
+      `/verification/runs/${encodeURIComponent(runId)}/cancel`,
+      { method: 'POST' },
+    ),
+  triageVerificationRun: (runId: string) =>
+    request<VerificationRunRecord>(
+      `/verification/runs/${encodeURIComponent(runId)}/triage`,
+      { method: 'POST' },
+    ),
 };
+
+export interface VerificationSlotRecord {
+  key: string;
+  label: string;
+  script: string;
+  status: 'configured' | 'missing' | 'optional' | string;
+  summary?: string;
+}
+
+export interface VerificationSuiteRecord {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string;
+  agentId: string;
+  skillIds: string[];
+  projectId: string;
+  targetRepoUrl: string;
+  targetBranch: string;
+  verificationRepoUrl: string;
+  profileJson: Record<string, unknown>;
+  slots: VerificationSlotRecord[];
+  scheduleCron: string;
+  enabled: boolean;
+  autoTriageOnFail: boolean;
+  createdBy: string;
+  lastVerifiedCommit: string;
+  status: 'idle' | 'running' | 'passed' | 'failed' | 'frozen' | string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VerificationSuiteInput {
+  name: string;
+  description?: string;
+  agentId?: string;
+  skillIds?: string[];
+  projectId?: string;
+  targetRepoUrl?: string;
+  targetBranch?: string;
+  verificationRepoUrl?: string;
+  profileJson?: Record<string, unknown>;
+  slots?: VerificationSlotRecord[];
+  scheduleCron?: string;
+  enabled?: boolean;
+  autoTriageOnFail?: boolean;
+  lastVerifiedCommit?: string;
+}
+
+export interface VerificationTriageRecord {
+  category?: string;
+  root_cause?: string;
+  suspect_commits?: string[];
+  evidence?: string[];
+  suggestions?: string;
+}
+
+export interface TriggerVerificationRunInput {
+  stage: 'auto' | 'stage1' | 'stage2' | 'full';
+  withChaos?: boolean;
+  dryRun?: boolean;
+  soakSec?: number;
+  concurrency?: number;
+  chaosFaults?: string;
+}
+
+export interface VerificationRunRecord {
+  id: string;
+  suiteId: string;
+  workspaceId: string;
+  stage: string;
+  triggerSource: string;
+  triggeredBy: string;
+  status: 'queued' | 'running' | 'passed' | 'failed' | 'cancelled' | string;
+  withChaos: boolean;
+  dryRun: boolean;
+  soakSec: number;
+  commitFrom: string;
+  commitTo: string;
+  totalCases: number;
+  failedCases: number;
+  totalOps: number;
+  p99LatencyMs: number;
+  coreDumps: number;
+  asanErrors: number;
+  rssGrowthPctPerHour: number;
+  advanceCursor: boolean;
+  freezeRequired: boolean;
+  verdictJson: {
+    status?: string;
+    advance_cursor?: boolean;
+    freeze_required?: boolean;
+    failed_checks?: string[];
+    checks?: Array<{
+      name: string;
+      expected: string;
+      actual: number | string | null | string[];
+      status: string;
+      detail?: string;
+      blocking?: boolean;
+    }>;
+  };
+  executionJson: {
+    preparation?: {
+      status?: string;
+      error?: string;
+      safe_to_repair?: boolean;
+      gaps?: Array<{ behavior?: string; changed_files?: string[]; case_ids?: string[] }>;
+    };
+    test_assets?: {
+      status?: string;
+      commit?: string;
+      mr_url?: string;
+      error?: string;
+      generated_cases?: Array<{ id: string; purpose?: string }>;
+    };
+    persistent_observation?: unknown;
+    test_protocol?: unknown;
+    autonomous_coverage?: {
+      status: string;
+      errors?: string[];
+      generated_case_ids?: string[];
+    };
+    verification_plan?: {
+      base_sha?: string;
+      head_sha?: string;
+      verification_base_commit?: string;
+      analysis?: {
+        scope?: string;
+        selection_evidence?: string;
+        action_decision?: string;
+        excluded_cases?: Array<{
+          id: string;
+          reason?: string;
+          source?: string;
+        }>;
+        case_inventory?: {
+          source: string;
+          complete: boolean;
+          cases: Array<{
+            id: string;
+            title?: string;
+            decision: 'selected' | 'excluded' | 'unavailable';
+            reason: string;
+          }>;
+        };
+      };
+      case_sets?: Record<string, string[]>;
+      coverage?: Array<{
+        changed_files: string[];
+        behavior: string;
+        contract_evidence?: string[];
+        disposition: string;
+        case_ids: string[];
+      }>;
+      generated_cases?: Array<{
+        id: string;
+        source: string;
+        purpose: string;
+        expected_invariants?: string[];
+      }>;
+      actions?: Array<{ kind: string; fault?: string }>;
+    };
+    deployment?: {
+      status?: string;
+      expected_commit?: string;
+      version_id?: number | string;
+      worksheet_id?: number | string;
+      worksheet_state?: string;
+      build_url?: string;
+      worksheet_url?: string;
+      roles?: string[];
+      error?: string;
+      failed_step?: { name?: string; target?: string; log?: string };
+      events?: Array<{ timestamp: string; status: string; message: string }>;
+    };
+    target_verification?: {
+      status?: string;
+      expected_commit?: string;
+      observed_commits?: string[];
+    };
+    driver_runtimes?: Array<{
+      driver: string;
+      sdk: string;
+      scm_repo: string;
+      scm_version: string;
+      binary: string;
+      library: string;
+      sha256: string;
+      loader_library: string;
+    }>;
+    latency_metric_scope?: string;
+    suite_name?: string;
+    cluster?: string;
+    drivers_merged?: number;
+    elapsed_sec?: number;
+    total_iterations?: number;
+    failed_iterations?: number;
+    sdk_flags?: Record<string, string>;
+    cases?: Array<{
+      id: string;
+      case_id: string;
+      title: string;
+      tier: string;
+      meta_mode: string;
+      pool: string;
+      status: string;
+      iterations?: number;
+      failed_iterations?: number;
+      ops_count?: number;
+      p99_latency_ms?: number;
+      error_message?: string;
+      execution_phase?: string;
+      sdk?: string;
+      driver?: string;
+      selection_reason?: string;
+    }>;
+  };
+  chaosJson: {
+    rounds_attempted?: number;
+    injected_count?: number;
+    failed_count?: number;
+    events?: Array<{
+      round?: number;
+      timestamp?: string;
+      fault?: string;
+      role?: string;
+      target_ip?: string;
+      target_port?: number;
+      status?: string;
+    }>;
+  };
+  infraJson: {
+    rss_sample_valid?: boolean;
+    infra_metrics_valid?: boolean;
+    core_metrics_valid?: boolean;
+    asan_metrics_valid?: boolean;
+    core_metrics_source?: string;
+    elapsed_sec?: number;
+    nodes_checked?: number;
+    core_dumps?: number;
+    asan_errors?: number;
+    rss_growth_pct_per_hour?: number | null;
+  };
+  triageJson: VerificationTriageRecord;
+  logTail: string;
+  artifactsDir: string;
+  errorMessage: string;
+  taskId: string;
+  sessionId: string;
+  relayRunId: string;
+  agentSummary: string;
+  triageStatus: 'none' | 'running' | 'completed' | 'failed' | string;
+  triageTaskId: string;
+  triageSessionId: string;
+  triageReport: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
+}

@@ -1,0 +1,125 @@
+{
+  "schema_version": "steer.verification.run.v1",
+  "manifest": {
+    "schema_version": "steer.verification.skill.v1",
+    "id": "web-compatibility",
+    "name": "Web 兼容性验证",
+    "version": "1.0.0",
+    "description": "检查浏览器升级后的登录与会话保持。",
+    "capabilities": [
+      {
+        "id": "session",
+        "label": "会话保持",
+        "description": "跨升级检查已有登录态。"
+      }
+    ],
+    "stages": [
+      {
+        "id": "rolling",
+        "label": "升级期间"
+      }
+    ],
+    "dimensions": [
+      {
+        "id": "browser",
+        "label": "浏览器"
+      },
+      {
+        "id": "os",
+        "label": "操作系统"
+      }
+    ],
+    "matrix_dimension": "browser",
+    "metrics": [
+      {
+        "id": "requests",
+        "label": "请求数",
+        "unit": "次"
+      }
+    ]
+  },
+  "asset_revision": "example-commit",
+  "plan": {
+    "summary": "验证三个浏览器在升级期间保持会话，排除需要专用设备的场景。",
+    "stages": [
+      {
+        "id": "rolling",
+        "reason": "升级期间保留原始会话。",
+        "case_ids": [
+          "session_keepalive"
+        ],
+        "capability_ids": [
+          "session"
+        ]
+      }
+    ],
+    "selection": [
+      {
+        "case_id": "session_keepalive",
+        "title": "会话保持",
+        "decision": "selected",
+        "reason": "覆盖升级后会话丢失风险。"
+      },
+      {
+        "case_id": "device_login",
+        "decision": "unavailable",
+        "reason": "此环境没有专用认证设备。"
+      }
+    ],
+    "inventory": {
+      "source": "example catalog",
+      "complete": true
+    },
+    "coverage": {
+      "status": "pass",
+      "errors": []
+    }
+  },
+  "results": [
+    {
+      "id": "session-Chromium",
+      "case_id": "session_keepalive",
+      "title": "会话保持",
+      "stage_id": "rolling",
+      "status": "passed",
+      "dimensions": {
+        "browser": "Chromium",
+        "os": "Linux"
+      },
+      "metrics": {
+        "requests": 10
+      }
+    },
+    {
+      "id": "session-Firefox",
+      "case_id": "session_keepalive",
+      "title": "会话保持",
+      "stage_id": "rolling",
+      "status": "passed",
+      "dimensions": {
+        "browser": "Firefox",
+        "os": "Linux"
+      },
+      "metrics": {
+        "requests": 10
+      }
+    },
+    {
+      "id": "session-WebKit",
+      "case_id": "session_keepalive",
+      "title": "会话保持",
+      "stage_id": "rolling",
+      "status": "passed",
+      "dimensions": {
+        "browser": "WebKit",
+        "os": "Linux"
+      },
+      "metrics": {
+        "requests": 10
+      }
+    }
+  ],
+  "metrics": {
+    "requests": 30
+  }
+}

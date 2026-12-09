@@ -39,12 +39,12 @@ type Server struct {
 	allowedOrigins   map[string]bool
 	authEnabled      bool
 	sessionTTL       time.Duration
-	credentialCipher  cipher.AEAD
-	integrations      *integrationManager
-	challenges        *sandboxChallengeHub
-	watchPush         *apns.Client
-	proxyHMACMu       sync.RWMutex
-	proxyHMACSecret   string
+	credentialCipher cipher.AEAD
+	integrations     *integrationManager
+	challenges       *sandboxChallengeHub
+	watchPush        *apns.Client
+	proxyHMACMu      sync.RWMutex
+	proxyHMACSecret  string
 }
 
 var errSystemAgentNotConfigured = errors.New("no system Agent is configured; choose one in System settings")
@@ -248,6 +248,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/runs/{id}/events/stream", s.streamRunEvents)
 	mux.HandleFunc("POST /api/v1/runs/{id}/cancel", s.cancelRun)
 	mux.HandleFunc("POST /api/v1/runs/{id}/interactions/{interactionID}/resolve", s.resolveRunApproval)
+	mux.HandleFunc("GET /api/v1/verification/monitors", s.listVerificationMonitors)
+	mux.HandleFunc("POST /api/v1/verification/monitor-ingest/{id}", s.ingestVerificationMonitor)
+	mux.HandleFunc("GET /api/v1/verification/suites", s.listVerificationSuites)
+	mux.HandleFunc("POST /api/v1/verification/suites", s.createVerificationSuite)
+	mux.HandleFunc("GET /api/v1/verification/suites/{id}", s.getVerificationSuite)
+	mux.HandleFunc("PUT /api/v1/verification/suites/{id}", s.updateVerificationSuite)
+	mux.HandleFunc("DELETE /api/v1/verification/suites/{id}", s.deleteVerificationSuite)
+	mux.HandleFunc("POST /api/v1/verification/suites/{id}/runs", s.triggerVerificationRun)
+	mux.HandleFunc("POST /api/v1/verification/suites/{id}/unfreeze", s.unfreezeVerificationSuite)
+	mux.HandleFunc("GET /api/v1/verification/suites/{id}/runs", s.listVerificationRuns)
+	mux.HandleFunc("GET /api/v1/verification/runs/{id}", s.getVerificationRun)
+	mux.HandleFunc("POST /api/v1/verification/runs/{id}/cancel", s.cancelVerificationRun)
+	mux.HandleFunc("POST /api/v1/verification/runs/{id}/triage", s.triageVerificationRun)
 	return s.recover(s.cors(s.logRequests(s.authenticate(mux))))
 }
 
@@ -710,12 +723,12 @@ type chatRequest struct {
 	ReferencedMessageID string  `json:"referencedMessageId"`
 	ReferenceMode       string  `json:"referenceMode"`
 	// SkillIDs adds Skills for this run only, on top of the Agent's Skills.
-	SkillIDs       []string        `json:"skillIds"`
-	Prompt         string          `json:"prompt"`
-	AgentID        string          `json:"agentId"`
-	SessionID      *string         `json:"sessionId"`
-	ConversationID *string         `json:"conversationId"`
-	ProjectID      *string         `json:"projectId"`
+	SkillIDs          []string                       `json:"skillIds"`
+	Prompt            string                         `json:"prompt"`
+	AgentID           string                         `json:"agentId"`
+	SessionID         *string                        `json:"sessionId"`
+	ConversationID    *string                        `json:"conversationId"`
+	ProjectID         *string                        `json:"projectId"`
 	IdempotencyKey    string                         `json:"idempotencyKey"`
 	Metadata          json.RawMessage                `json:"metadata"`
 	ExecutionMode     string                         `json:"-"`

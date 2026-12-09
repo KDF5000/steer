@@ -78,6 +78,8 @@ services:
         GOPROXY: ${GO_MODULE_PROXY:-https://goproxy.cn,https://proxy.golang.org}
     restart: unless-stopped
     environment:
+      STEER_PUBLIC_URL: ${STEER_PUBLIC_URL:-}
+      STEER_VERIFICATION_MONITOR_SECRET: ${STEER_VERIFICATION_MONITOR_SECRET:-}
       DATABASE_URL: postgres://steer:${POSTGRES_PASSWORD:-steer}@postgres:5432/steer
       RELAY_BASE_URL: ${RELAY_BASE_URL:-http://relay-server:8787}
       RELAY_PUBLIC_URL: ${RELAY_PUBLIC_URL:-http://localhost:8787}

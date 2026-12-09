@@ -24,6 +24,7 @@ import {
   FileJson,
   FileImage,
   FlaskConical,
+  ShieldCheck,
   Bot,
   Check,
   ChevronRight,
@@ -77,6 +78,7 @@ import { RunApprovals, SessionApprovalPolicy } from './run-approvals';
 import { AgentModelPicker } from './agent-model-picker';
 import { LabsView, useWorkspaceLabs } from './labs';
 import { AutomationView } from './automation';
+import { VerificationView } from './verification';
 import hljs from 'highlight.js/lib/common';
 import {
   executionMachineName,
@@ -200,7 +202,8 @@ type View =
   | 'notes'
   | 'settings'
   | 'labs'
-  | 'automation';
+  | 'automation'
+  | 'verification';
 const noProjectSessionGroup = '__no-project__';
 const recentSessionLimit = 5;
 
@@ -2150,7 +2153,8 @@ export default function Fusion() {
         section === 'assets' ||
         section === 'notes' ||
         section === 'settings' ||
-        section === 'labs'
+        section === 'labs' ||
+        section === 'verification'
       ) {
         setView(section);
       } else if (section === 'automation') {
@@ -3655,6 +3659,15 @@ export default function Fusion() {
                 )}
                 <SidebarMenuItem>
                   <SidebarMenuButton
+                    isActive={view === 'verification'}
+                    onClick={() => setView('verification')}
+                  >
+                    <ShieldCheck aria-hidden="true" />
+                    <span>{t('Verification')}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+                <SidebarMenuItem>
+                  <SidebarMenuButton
                     isActive={view === 'agents' && agentTab !== 'runtimes'}
                     onClick={() => {
                       setAgentTab('agents');
@@ -4025,6 +4038,12 @@ export default function Fusion() {
                 setView('labs');
               }
             }}
+          />
+        ) : view === 'verification' ? (
+          <VerificationView
+            key={`${authUser.id}:${workspaceID}`}
+            scope={`${authUser.id}:${workspaceID}`}
+            onOpenSession={(sessionID) => void openChatSession(sessionID)}
           />
         ) : view === 'automation' ? (
           <AutomationView

@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Steer · 方案 B：持续看护指挥台</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .top-kpi-strip {
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .strip-metrics {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      font-size: 13px;
+    }
+    .filter-pills { display: flex; gap: 6px; }
+    .pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: #fff;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .pill.active {
+      background: var(--action);
+      border-color: var(--action);
+      color: #fff;
+    }
+    .tri-layout {
+      display: grid;
+      grid-template-columns: 290px minmax(0, 1fr) 370px;
+      height: calc(100vh - 97px);
+    }
+    .pane {
+      overflow-y: auto;
+      padding: 14px;
+    }
+    .pane-left {
+      border-right: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .pane-mid {
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 18px 20px;
+    }
+    .pane-right {
+      background: #fafafe;
+      display: flex;
+      flex-direction: column;
+      padding: 0;
+    }
+    .feed-item {
+      width: 100%;
+      text-align: left;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .feed-item:hover { border-color: var(--border-strong); }
+    .feed-item.active {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px var(--primary-soft);
+    }
+    .feed-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .timeline {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .tl-item {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .tl-item.err { border-color: #f0bcc3; background: #fff7f8; }
+    .chat-header {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border);
+      background: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .chat-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg {
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      line-height: 1.55;
+      max-width: 94%;
+    }
+    .msg.agent {
+      background: #fff;
+      border: 1px solid var(--border);
+      align-self: flex-start;
+    }
+    .msg.user {
+      background: var(--action);
+      color: #fff;
+      align-self: flex-end;
+    }
+    .quick-prompts {
+      padding: 8px 14px;
+      border-top: 1px solid var(--border);
+      background: #fff;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .q-btn {
+      font-size: 11px;
+      padding: 4px 8px;
+      border-radius: 999px;
+      border: 1px solid #d5d6f8;
+      background: var(--primary-soft);
+      color: var(--primary-fg);
+    }
+    .q-btn:hover { background: #dfe0fb; }
+    .chat-input-row {
+      padding: 10px 14px 14px;
+      background: #fff;
+      display: flex;
+      gap: 8px;
+    }
+    .chat-input {
+      flex: 1;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      padding: 8px 10px;
+      font: inherit;
+      font-size: 13px;
+    }
+    .chat-input:focus { outline: 2px solid var(--primary-soft); border-color: var(--primary); }
+    @media (max-width: 1120px) {
+      .tri-layout { grid-template-columns: 1fr; height: auto; }
+      .pane-right { min-height: 460px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="proto-bar">
+    <div class="proto-left">
+      <span class="brandmark">S</span>
+      <strong>Steer</strong>
+      <span class="tag purple">方案 B · 持续看护指挥台</span>
+    </div>
+    <nav class="proto-nav">
+      <a href="index.html">方案对比</a>
+      <a href="a.html">方案 A · 项目工作台</a>
+      <a href="b.html" class="active">方案 B · 看护指挥台</a>
+    </nav>
+  </header>
+
+  <div class="top-kpi-strip">
+    <div class="strip-metrics">
+      <span>活跃 Suites：<strong>6</strong></span>
+      <span>需介入 / 现场冻结：<strong style="color:var(--err);">1</strong></span>
+      <span>执行中：<strong style="color:var(--info);">1</strong></span>
+      <span>今日 Oracle 通过率：<strong>83.3%</strong></span>
+    </div>
+    <div class="filter-pills">
+      <button class="pill active" onclick="setFilter('all', this)">全部 (4)</button>
+      <button class="pill" onclick="setFilter('err', this)">需介入 (1)</button>
+      <button class="pill" onclick="setFilter('info', this)">运行中 (1)</button>
+      <button class="pill" onclick="setFilter('ok', this)">已通过 (2)</button>
+    </div>
+  </div>
+
+  <div class="tri-layout">
+    <!-- LEFT: TRIAGE FEED -->
+    <aside class="pane pane-left" id="feed-list"></aside>
+
+    <!-- MIDDLE: EVIDENCE & TIMELINE -->
+    <main class="pane pane-mid" id="mid-panel"></main>
+
+    <!-- RIGHT: CHAT-FIRST GUARDIAN AGENT -->
+    <section class="pane-right">
+      <div class="chat-header">
+        <div>
+          <strong style="font-size:13px;">Guardian Agent · 实时协作</strong>
+          <div class="xs muted" id="chat-context-label"></div>
+        </div>
+        <span class="tag purple">Steer Chat-first</span>
+      </div>
+      <div class="chat-body" id="chat-body"></div>
+      <div class="quick-prompts" id="quick-prompts"></div>
+      <div class="chat-input-row">
+        <input id="chat-input" class="chat-input" placeholder="直接向看护 Agent 追问或下发指令..." />
+        <button class="btn primary sm" onclick="sendCustomMsg()">发送</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const FEED = [
+      {
+        id: 'run-bs-fail',
+        suite: 'ByteStore 2.0 · Daily',
+        runId: '#20261202-0200',
+        status: 'err',
+        badge: '现场已冻结',
+        time: '今天 02:58',
+        summary: 'ms2 切主触发 1 个 Core Dump，P99 延迟 +42%',
+        runtime: 'relay-bs-test-01 (bs2-daily-staging-01)',
+        diffWindow: '14ccdcfb..e88a30c3（meta/client/chunkserver 3 子仓变动）',
+        timeline: [
+          { stage: '1. Change Digest', st: 'ok', detail: '展开 dev-v2.3.1 主仓与 4 个 submodule，识别 meta Manifest / client UAEC / cs EC 三处变更' },
+          { stage: '2. Rollout (horus-cli)', st: 'ok', detail: '带 FIO 流量完成 meta → chunkserver → client 分批滚动升级，无 IO 报错' },
+          { stage: '3. Baseline + AI 定向故障', st: 'ok', detail: '基座全部通过；AI 根据 meta diff 定向 kill ms2-leader' },
+          { stage: '4. Deterministic Oracle', st: 'err', detail: 'FAIL：检测到 1 个 Core（ms2_manifest_writer）且切主期 P99=18.4ms (>15ms)' },
+          { stage: '5. Guardian Triage', st: 'ok', detail: '已自动冻结集群现场，打包日志/Core Artifact，归因指向 bytestore/meta@a26217e' }
+        ],
+        evidence: 'Core #1: ms2::ManifestWriter::FlushOnStepDown() SIGSEGV (manifest_writer.cc:412)\n疑似引入: bytestore/meta@a26217e "Manifest write blocking fix"\nArtifact: diag-20261202-0258.tar.gz (含 ms2 日志 + gdb bt + horus status)',
+        initialChat: [
+          { role: 'agent', text: '我已冻结测试集群 <code>bs2-daily-staging-01</code> 并完成初步定界。<br><br><strong>结论：</strong>本次新增的 <code>bytestore/meta@a26217e</code> 在 ms2 切主时未判空 <code>pending_batch_</code>，导致定向 kill ms2-leader 后触发 SIGSEGV。<br><br>你可以直接让我用 <code>horus-cli</code> 回滚验证，或者基于这次故障直接起草一个 <code>smoketest</code> 补测 MR。' }
+        ],
+        quick: [
+          { label: '解释为什么不是环境抖动？', reply: '两项硬证据排除环境抖动：<br>1. 堆栈精准落在 <code>manifest_writer.cc:412</code>，正是本次 <code>meta@a26217e</code> 修改的新增分支；<br>2. 同一时间段 chunkserver/网络丢包监控均为 0，且数据 checksum 校验 100% 通过。' },
+          { label: '用 horus-cli 回滚复测', reply: '已调用白名单封装 <code>horus_ops.sh rollback --cluster bs2-daily-staging-01 --to 14ccdcfb6c</code> 并复跑“定向 kill ms2-leader”场景。<br><br><strong>复测结果：</strong>0 Core，切主 P99 回到 12.4ms，100% 坐实为新代码引入的回归！' },
+          { label: '生成补测 smoketest 草稿', reply: '已基于本次故障路径生成 <code>meta_stepdown_manifest_flush_test</code> 草稿，本地编译 + 跑通，已挂到 Steer Artifact 等待你审批后发起 MR。' }
+        ]
+      },
+      {
+        id: 'run-search-ing',
+        suite: 'Search Engine · Daily',
+        runId: '#20261202-1630',
+        status: 'info',
+        badge: '滚动升级中',
+        time: '进行中 · 已跑 14m',
+        summary: '正在分批升级索引节点（3/6），查询 P99 稳定在 21ms',
+        runtime: 'relay-search-staging',
+        diffWindow: '9a2b1c..c4d8e1 (6 commits)',
+        timeline: [
+          { stage: '1. Change Digest', st: 'ok', detail: '识别倒排索引压缩格式变更' },
+          { stage: '2. Rollout', st: 'info', detail: '分批滚动升级中（3/6 节点已完成健康检查）' },
+          { stage: '3. Baseline + AI 定向', st: 'pending', detail: '升级完成后将自动加压新老索引混查场景' }
+        ],
+        evidence: '当前无异常日志。实时 QPS: 4,200 · P99: 21.3ms · 错误率: 0.00%',
+        initialChat: [
+          { role: 'agent', text: '正在看护 Search Engine 滚动升级（3/6 节点完成）。目前新老节点混部查询召回率和延迟均在基线内，有异常我会第一时间冻结并通知你。' }
+        ],
+        quick: [
+          { label: '查看当前混部指标', reply: '新版本节点 P99=20.8ms，老版本节点 P99=21.6ms，内存占用持平，暂无异常告警。' }
+        ]
+      },
+      {
+        id: 'run-bs-weekly',
+        suite: 'ByteStore 2.0 · Weekly 混沌',
+        runId: '#20261129-0000',
+        status: 'ok',
+        badge: 'Oracle 全绿',
+        time: '上周日 12:00',
+        summary: '24h ASAN/FIF 长稳 + 128 次故障注入全通过，水位线已推进',
+        runtime: 'relay-bs-chaos-02',
+        diffWindow: '周累计 19 commits（4 子仓）',
+        timeline: [
+          { stage: '1~3. 升级与 24h 混沌', st: 'ok', detail: '完成全量 pipeline/cpp_test + fio + 128 次 FIF/网络/盘故障' },
+          { stage: '4. Deterministic Oracle', st: 'ok', detail: '0 Core · 0 ASAN · 0 Checksum mismatch · EC 100% 收敛' },
+          { stage: '6. Asset Feedback', st: 'ok', detail: '针对高频变更的 UAEC 模块已产出 1 个补测 MR 待 Review' }
+        ],
+        evidence: '全部硬指标通过，已推进 weekly 水位线至 14ccdcfb6c。',
+        initialChat: [
+          { role: 'agent', text: '周末 24 小时 ASAN/FIF 长稳验证全部通过。本周我发现 UAEC 影子清理路径变更频繁但缺少对应异常注入用例，已帮你起草了 1 个补测 MR。' }
+        ],
+        quick: [
+          { label: '查看本周补测 MR 摘要', reply: '新增用例 <code>uaec_shadow_cleanup_failover_test</code>：在清理中途 kill chunkserver 并重启，校验无孤儿块残留且数据完整。' }
+        ]
+      },
+      {
+        id: 'run-order-ok',
+        suite: 'Order Service · Staging',
+        runId: '#20261202-0300',
+        status: 'ok',
+        badge: 'Oracle 全绿',
+        time: '今天 03:16',
+        summary: '核心下单/退款回归 + AI 并发幂等探针全部通过',
+        runtime: 'relay-staging-k8s',
+        diffWindow: 'a1b2c3..8f91a2c (4 commits)',
+        timeline: [
+          { stage: '1~4. 全流程验证', st: 'ok', detail: '146/146 契约用例通过，并发重复退款探针零脏账' }
+        ],
+        evidence: 'Oracle PASS · 5xx=0 · P99=42ms。',
+        initialChat: [
+          { role: 'agent', text: 'Order Service 今日验证全绿，水位线已推进至 <code>8f91a2c</code>。' }
+        ],
+        quick: [
+          { label: '总结今天测了什么新代码', reply: '重点针对本次新增的退款幂等锁跑了 50 并发重复请求探针，全部命中幂等返回，无重复入账。' }
+        ]
+      }
+    ];
+
+    let filter = 'all';
+    let activeId = FEED[0].id;
+    const chatHistories = {};
+    FEED.forEach(f => chatHistories[f.id] = [...f.initialChat]);
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      setTimeout(() => el.classList.remove('show'), 2500);
+    }
+
+    window.setFilter = (f, btn) => {
+      filter = f;
+      document.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      renderFeed();
+    };
+
+    window.selectItem = (id) => {
+      activeId = id;
+      renderFeed();
+      renderMid();
+      renderChat();
+    };
+
+    function renderFeed() {
+      const list = FEED.filter(x => filter === 'all' || x.status === filter);
+      document.getElementById('feed-list').innerHTML = list.map(x => `
+        <button class="feed-item ${x.id === activeId ? 'active' : ''}" onclick="selectItem('${x.id}')">
+          <div class="feed-top">
+            <span>${x.suite}</span>
+            <span class="tag ${x.status}">${x.badge}</span>
+          </div>
+          <div class="small">${x.summary}</div>
+          <div class="xs muted mono" style="display:flex;justify-content:space-between;">
+            <span>${x.runId}</span>
+            <span>${x.time}</span>
+          </div>
+        </button>
+      `).join('');
+    }
+
+    function renderMid() {
+      const item = FEED.find(x => x.id === activeId) || FEED[0];
+      document.getElementById('mid-panel').innerHTML = `
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+              <h2 style="margin:0;font-size:18px;">${item.suite}</h2>
+              <span class="tag ${item.status}">${item.badge}</span>
+            </div>
+            <div class="xs muted mono">${item.runId} · ${item.runtime}</div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            ${item.status === 'err' ? `<button class="btn sm danger" onclick="askQuick(1)">↺ 一键回滚复测</button><button class="btn sm brand" onclick="askQuick(2)">＋ 起草补测 MR</button>` : `<button class="btn sm" onclick="toast('已下载本次 Run 的 verdict.json 与诊断包')">下载 Artifact</button>`}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header" style="margin-bottom:6px;">
+            <h3 class="card-title">变更窗口</h3>
+            <span class="xs muted">Git 直接驱动 · 无需 MR Review</span>
+          </div>
+          <div class="small mono">${item.diffWindow}</div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">看护与验证时间线</h3>
+          </div>
+          <div class="timeline">
+            ${item.timeline.map(t => `
+              <div class="tl-item ${t.st}">
+                <div>
+                  <div class="small" style="font-weight:600;">${t.stage}</div>
+                  <div class="small muted">${t.detail}</div>
+                </div>
+                <span class="tag ${t.st === 'pending' ? '' : t.st}">${t.st === 'ok' ? 'OK' : t.st === 'err' ? 'FAIL' : t.st === 'info' ? 'RUN' : 'WAIT'}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">关键证据与裁决摘要</h3>
+          </div>
+          <div class="code-box">${item.evidence}</div>
+        </div>
+      `;
+    }
+
+    function renderChat() {
+      const item = FEED.find(x => x.id === activeId) || FEED[0];
+      document.getElementById('chat-context-label').textContent = `绑定会话：${item.suite} ${item.runId}`;
+      const body = document.getElementById('chat-body');
+      body.innerHTML = chatHistories[item.id].map(m => `
+        <div class="msg ${m.role}">${m.text}</div>
+      `).join('');
+      body.scrollTop = body.scrollHeight;
+
+      document.getElementById('quick-prompts').innerHTML = item.quick.map((q, idx) => `
+        <button class="q-btn" onclick="askQuick(${idx})">${q.label}</button>
+      `).join('');
+    }
+
+    window.askQuick = (idx) => {
+      const item = FEED.find(x => x.id === activeId);
+      const q = item.quick[idx];
+      if (!q) return;
+      chatHistories[item.id].push({ role: 'user', text: q.label });
+      renderChat();
+      setTimeout(() => {
+        chatHistories[item.id].push({ role: 'agent', text: q.reply });
+        renderChat();
+      }, 350);
+    };
+
+    window.sendCustomMsg = () => {
+      const input = document.getElementById('chat-input');
+      const val = input.value.trim();
+      if (!val) return;
+      const item = FEED.find(x => x.id === activeId);
+      chatHistories[item.id].push({ role: 'user', text: val });
+      input.value = '';
+      renderChat();
+      setTimeout(() => {
+        chatHistories[item.id].push({
+          role: 'agent',
+          text: `已收到指令「${val}」。在真实 Steer 环境中，我将通过 <code>${item.runtime}</code> 上的 Skill Package 执行诊断并返回最新证据。`
+        });
+        renderChat();
+      }, 400);
+    };
+
+    document.getElementById('chat-input').addEventListener('keydown', e => {
+      if (e.key === 'Enter') sendCustomMsg();
+    });
+
+    renderFeed();
+    renderMid();
+    renderChat();
+  </script>
+</body>
+</html>
