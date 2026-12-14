@@ -98,6 +98,7 @@ import {
 } from '@/lib/linked-files';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { MessageFlowchartPre } from '@/components/message-flowchart';
 import {
   Sidebar,
   SidebarContent,
@@ -508,8 +509,10 @@ const Markdown = memo(function Markdown({
   onOpenWorkspaceFile,
   workspaceRunId,
   workspaceFilePath,
+  renderFlowcharts = false,
 }: {
   children: string;
+  renderFlowcharts?: boolean;
   onOpenWorkspaceFile?: (
     path: string,
     runId?: string,
@@ -550,6 +553,7 @@ const Markdown = memo(function Markdown({
               : defaultUrlTransform(url)
           }
           components={{
+            pre: renderFlowcharts ? MessageFlowchartPre : 'pre',
             img: MarkdownImage,
             a: ({ children: linkChildren, href = '', title }) => {
               const text = markdownLinkText(linkChildren).trim();
@@ -5520,6 +5524,7 @@ function ChatView({
                           message.text && (!delegatedElsewhere || terminal) ? (
                             <div aria-live={terminal ? undefined : 'polite'}>
                               <Markdown
+                                renderFlowcharts={terminal}
                                 workspaceRunId={message.runId}
                                 onOpenWorkspaceFile={openWorkspaceFile}
                               >

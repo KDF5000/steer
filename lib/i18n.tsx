@@ -361,6 +361,9 @@ const zhCN: Record<string, string> = {
   'This conversation is shared with view permission.': '此会话仅授予查看权限。',
   'This delegated conversation has not been shared.':
     '此委派会话尚未单独共享。',
+  Flowchart: '流程图',
+  'Flowchart could not be rendered': '流程图无法渲染',
+  'View diagram source': '查看流程图源码',
   'Loading image…': '正在加载图片…',
   'Image preview unavailable': '图片暂时无法预览',
   'Open image preview: {name}': '查看图片：{name}',

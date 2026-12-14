@@ -5,6 +5,7 @@ import { MessageSquareText } from 'lucide-react';
 import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { MessageFlowchartPre } from '@/components/message-flowchart';
 import { steer, type SharedConversation } from '@/lib/steer-client';
 import styles from './share.module.css';
 
@@ -102,6 +103,10 @@ export default function SharedConversationPage() {
                       <ReactMarkdown
                         remarkPlugins={[remarkGfm]}
                         components={{
+                          pre:
+                            message.role === 'agent'
+                              ? MessageFlowchartPre
+                              : 'pre',
                           a: ({ children, ...props }) => (
                             <a
                               {...props}
