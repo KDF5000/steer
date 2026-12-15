@@ -157,6 +157,8 @@ const zhCN: Record<string, string> = {
     '在自动化中配置 MR 审查流程，支持手动发起和 Webhook 自动触发。',
   'Enabling adds Automation to the sidebar. Disabling hides the entry without pausing review workflows.':
     '开启后，侧栏显示“自动化”入口。关闭仅隐藏入口，不会暂停审查流程。',
+  'Show Verification in the sidebar. Scheduled verification runs continue when the entry is hidden.':
+    '在侧栏显示“持续验证”入口。隐藏入口后，定时验证仍会继续运行。',
 
   'Codebase configured': 'Codebase 已配置',
   'Review could not start. Open the run record for details.':
@@ -528,6 +530,7 @@ const zhCN: Record<string, string> = {
   'Send message': '发送消息',
   Settings: '设置',
   Labs: '实验室',
+  Verification: '持续验证',
   Automation: '自动化',
   Experimental: '实验',
   'Experimental features': '实验功能',

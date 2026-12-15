@@ -972,7 +972,15 @@ export default function Fusion() {
   const {
     enabled: automatedReviewEnabled,
     setEnabled: setAutomatedReviewEnabled,
-  } = useWorkspaceLabs(authUser?.id, workspaceID);
+  } = useWorkspaceLabs('codebase-review', authUser?.id, workspaceID);
+  const {
+    enabled: verificationEnabled,
+    setEnabled: setVerificationEnabled,
+  } = useWorkspaceLabs('verification', authUser?.id, workspaceID);
+  const showLabs =
+    view === 'labs' ||
+    (view === 'automation' && !automatedReviewEnabled) ||
+    (view === 'verification' && !verificationEnabled);
   const [agentTab, setAgentTab] = useState('agents');
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -2093,12 +2101,16 @@ export default function Fusion() {
         section === 'assets' ||
         section === 'notes' ||
         section === 'settings' ||
-        section === 'labs' ||
-        section === 'verification'
+        section === 'labs'
       ) {
         setView(section);
       } else if (section === 'automation') {
         setView(automatedReviewEnabled ? 'automation' : 'labs');
+      } else if (section === 'verification') {
+        setView(verificationEnabled ? 'verification' : 'labs');
+        if (!verificationEnabled) {
+          window.history.replaceState(null, '', '#labs');
+        }
       } else {
         setView('chat');
         if (section === 'chat' && id) void openChatSession(id);
@@ -2119,6 +2131,7 @@ export default function Fusion() {
     resourceShares,
     collaborationShare,
     automatedReviewEnabled,
+    verificationEnabled,
   ]);
 
   useEffect(() => {
@@ -2127,19 +2140,18 @@ export default function Fusion() {
       skipRouteWrite.current = false;
       return;
     }
-    const section =
-      view === 'automation' && !automatedReviewEnabled
-        ? 'labs'
-        : view === 'agents' && agentTab === 'runtimes'
-          ? 'runtimes'
-          : view;
+    const section = showLabs
+      ? 'labs'
+      : view === 'agents' && agentTab === 'runtimes'
+        ? 'runtimes'
+        : view;
     const id = view === 'chat' ? chatSession : '';
     const hash =
       view === 'chat' && collaborationShare
         ? `#shared/${collaborationShare.id}${collaborationShare.kind === 'workflow' ? `/${chatSession}` : ''}`
         : `#${section}${id ? `/${id}` : ''}`;
     if (window.location.hash !== hash) window.history.pushState(null, '', hash);
-  }, [agentTab, chatSession, view, collaborationShare, automatedReviewEnabled]);
+  }, [agentTab, chatSession, view, collaborationShare, showLabs]);
 
   const loadProjectGitStatus = (projectID: string) => {
     if (
@@ -3576,10 +3588,7 @@ export default function Fusion() {
                 </SidebarMenuItem>
                 <SidebarMenuItem>
                   <SidebarMenuButton
-                    isActive={
-                      view === 'labs' ||
-                      (view === 'automation' && !automatedReviewEnabled)
-                    }
+                    isActive={showLabs}
                     onClick={() => setView('labs')}
                   >
                     <FlaskConical aria-hidden="true" />
@@ -3597,15 +3606,17 @@ export default function Fusion() {
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 )}
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={view === 'verification'}
-                    onClick={() => setView('verification')}
-                  >
-                    <ShieldCheck aria-hidden="true" />
-                    <span>{t('Verification')}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
+                {verificationEnabled && (
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      isActive={view === 'verification'}
+                      onClick={() => setView('verification')}
+                    >
+                      <ShieldCheck aria-hidden="true" />
+                      <span>{t('Verification')}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )}
                 <SidebarMenuItem>
                   <SidebarMenuButton
                     isActive={view === 'agents' && agentTab !== 'runtimes'}
@@ -3690,13 +3701,15 @@ export default function Fusion() {
                   ? t('Footprints')
                   : view === 'settings'
                     ? t('Settings')
-                    : view === 'labs'
+                    : showLabs
                       ? t('Labs')
                       : view === 'automation'
-                        ? t(automatedReviewEnabled ? 'Automation' : 'Labs')
-                        : agentTab !== 'runtimes'
-                          ? t('Agents')
-                          : t('Runtimes')}
+                        ? t('Automation')
+                        : view === 'verification'
+                          ? t('Verification')
+                          : agentTab !== 'runtimes'
+                            ? t('Agents')
+                            : t('Runtimes')}
             </span>
           </header>
         )}
@@ -3967,12 +3980,19 @@ export default function Fusion() {
             onOpenSession={(sessionID) => void openChatSession(sessionID)}
             onNotice={setNotice}
           />
-        ) : view === 'labs' ||
-          (view === 'automation' && !automatedReviewEnabled) ? (
+        ) : showLabs ? (
           <LabsView
-            enabled={automatedReviewEnabled}
-            onToggle={(next) => {
+            automatedReviewEnabled={automatedReviewEnabled}
+            verificationEnabled={verificationEnabled}
+            onAutomatedReviewToggle={(next) => {
               if (!setAutomatedReviewEnabled(next)) {
+                setNotice(t('Could not save the experiment preference.'));
+              } else {
+                setView('labs');
+              }
+            }}
+            onVerificationToggle={(next) => {
+              if (!setVerificationEnabled(next)) {
                 setNotice(t('Could not save the experiment preference.'));
               } else {
                 setView('labs');

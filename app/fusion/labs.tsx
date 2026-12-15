@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useSyncExternalStore } from 'react';
-import { GitBranch } from 'lucide-react';
+import { GitBranch, ShieldCheck } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { useI18n } from '@/lib/i18n';
 
@@ -16,10 +16,14 @@ function subscribe(listener: () => void) {
   };
 }
 
-export function useWorkspaceLabs(userID?: string, workspaceID?: string) {
+export function useWorkspaceLabs(
+  feature: 'codebase-review' | 'verification',
+  userID?: string,
+  workspaceID?: string,
+) {
   const key =
     userID && workspaceID
-      ? `steer.labs.codebase-review.v1:${userID}:${workspaceID}`
+      ? `steer.labs.${feature}.v1:${userID}:${workspaceID}`
       : '';
   const read = useCallback(() => {
     if (!key) return false;
@@ -47,11 +51,15 @@ export function useWorkspaceLabs(userID?: string, workspaceID?: string) {
 }
 
 export function LabsView({
-  enabled,
-  onToggle,
+  automatedReviewEnabled,
+  verificationEnabled,
+  onAutomatedReviewToggle,
+  onVerificationToggle,
 }: {
-  enabled: boolean;
-  onToggle: (next: boolean) => void;
+  automatedReviewEnabled: boolean;
+  verificationEnabled: boolean;
+  onAutomatedReviewToggle: (next: boolean) => void;
+  onVerificationToggle: (next: boolean) => void;
 }) {
   const { t } = useI18n();
   return (
@@ -83,8 +91,31 @@ export function LabsView({
               id="labs-review-toggle"
               aria-labelledby="labs-review-label"
               aria-describedby="labs-review-description"
-              checked={enabled}
-              onCheckedChange={onToggle}
+              checked={automatedReviewEnabled}
+              onCheckedChange={onAutomatedReviewToggle}
+            />
+          </div>
+          <div className="ws-settings-row ws-labs-feature">
+            <ShieldCheck aria-hidden="true" />
+            <div className="ws-settings-copy">
+              <label
+                id="labs-verification-label"
+                htmlFor="labs-verification-toggle"
+              >
+                {t('Verification')}
+              </label>
+              <p id="labs-verification-description">
+                {t(
+                  'Show Verification in the sidebar. Scheduled verification runs continue when the entry is hidden.',
+                )}
+              </p>
+            </div>
+            <Switch
+              id="labs-verification-toggle"
+              aria-labelledby="labs-verification-label"
+              aria-describedby="labs-verification-description"
+              checked={verificationEnabled}
+              onCheckedChange={onVerificationToggle}
             />
           </div>
         </div>
