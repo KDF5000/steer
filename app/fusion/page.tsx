@@ -7,6 +7,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -1944,71 +1945,6 @@ export default function Fusion() {
           setActiveRunID(storedRunningMessage.runId);
           setChatWorking(true);
         }
-        const enrichedMessages = await Promise.all(
-          sessionMessages.map(async (message) => {
-            if (message.role !== 'agent' || !message.runId) return message;
-            const result = await steer.run(message.runId).catch(() => null);
-            if (!result) return message;
-            const terminal = isTerminalStatus(result.run.status);
-            return {
-              ...message,
-              text: terminal ? result.content : '',
-              status: result.run.status,
-              error: projectRunError(
-                result.error || undefined,
-                data.project,
-                data.session.executionRuntimeId,
-              ),
-              executionLocation: runExecutionLocation(
-                result.events,
-                result.run,
-              ),
-              activity: runActivity(result.events),
-              approvals: pendingRunApprovals(result.events),
-              changes: runFileChanges(result.events),
-              activityLog: runActivityLog(
-                result.events,
-                result.run.status === 'succeeded',
-              ),
-              createdAt: result.run.started_at || message.createdAt,
-              updatedAt: result.run.completed_at || message.updatedAt,
-            };
-          }),
-        );
-        if (loadSequence !== sessionLoadSequence.current || !mounted.current)
-          return;
-        const enrichedByID = new Map(
-          enrichedMessages.map((message) => [message.id, message]),
-        );
-        setMessages((current) =>
-          current.map((message) => {
-            const enriched = enrichedByID.get(message.id);
-            if (!enriched) return message;
-            if (
-              isTerminalStatus(message.status) &&
-              !isTerminalStatus(enriched.status)
-            )
-              return message;
-            return enriched;
-          }),
-        );
-        const runningMessage = enrichedMessages.findLast(
-          (message) =>
-            message.role === 'agent' &&
-            Boolean(message.runId) &&
-            (!message.context?.delegationSessionId ||
-              message.context.delegationSessionId === sessionID) &&
-            !isTerminalStatus(message.status),
-        );
-        if (runningMessage?.runId) {
-          activeRun.current = runningMessage.runId;
-          activeRunContext.current = {
-            project: data.project,
-            executionRuntimeID: data.session.executionRuntimeId,
-          };
-          setActiveRunID(runningMessage.runId);
-          setChatWorking(true);
-        }
         return true;
       } catch (error) {
         if (loadSequence !== sessionLoadSequence.current || !mounted.current)
@@ -3783,7 +3719,7 @@ export default function Fusion() {
           </div>
         ) : view === 'chat' ? (
           <WorkspaceChatView
-            key={chatSession || 'new-chat'}
+            key={`${workspaceID}:${collaborationShare?.id || ''}:${chatSession || 'new-chat'}`}
             sessionId={chatSession}
             messageFocus={messageFocus}
             agents={
@@ -4654,6 +4590,9 @@ function WorkspaceChatView(
   return <ChatView {...props} onToggleSidebar={toggleSidebar} />;
 }
 
+const chatHistoryBatchSize = 40;
+const emptyReviewChanges: ReviewChange[] = [];
+
 function ChatView({
   messageFocus,
   collaborationMembers = [],
@@ -4677,7 +4616,7 @@ function ChatView({
   projectRuntimeChoices,
   projects,
   project,
-  messages,
+  messages: sessionMessages,
   autoApprove,
   onApprovalPolicyChange,
   sessionTitle,
@@ -4756,6 +4695,59 @@ function ChatView({
   onToggleSidebar: () => void;
 }) {
   const { t } = useI18n();
+  const [historyLimit, setHistoryLimit] = useState(chatHistoryBatchSize);
+  const [historicalRuns, setHistoricalRuns] = useState<
+    Record<
+      string,
+      Pick<ChatMessage, 'activityLog' | 'changes'> | 'loading' | 'failed'
+    >
+  >({});
+  const requestedHistoricalRuns = useRef(new Set<string>());
+  const loadHistoricalRun = useCallback((message?: ChatMessage) => {
+    const runId = message?.runId;
+    if (
+      !message ||
+      !runId ||
+      !isTerminalStatus(message.status) ||
+      message.activityLog ||
+      requestedHistoricalRuns.current.has(runId)
+    )
+      return;
+    requestedHistoricalRuns.current.add(runId);
+    setHistoricalRuns((current) => ({ ...current, [runId]: 'loading' }));
+    void steer
+      .run(runId)
+      .then((result) => {
+        const details = {
+          activityLog: runActivityLog(
+            result.events,
+            result.run.status === 'succeeded',
+          ),
+          changes: runFileChanges(result.events),
+        };
+        setHistoricalRuns((current) => ({ ...current, [runId]: details }));
+      })
+      .catch(() => {
+        requestedHistoricalRuns.current.delete(runId);
+        setHistoricalRuns((current) => ({ ...current, [runId]: 'failed' }));
+      });
+  }, []);
+  const messages = useMemo(
+    () =>
+      sessionMessages.map((message) => {
+        const details = message.runId && historicalRuns[message.runId];
+        return typeof details === 'object' && !message.activityLog
+          ? { ...message, ...details }
+          : message;
+      }),
+    [sessionMessages, historicalRuns],
+  );
+  const focusedIndex = messageFocus
+    ? messages.findIndex((message) => message.id === messageFocus.id)
+    : -1;
+  const recentStart = Math.max(0, messages.length - historyLimit);
+  const historyStart =
+    focusedIndex < 0 ? recentStart : Math.min(recentStart, focusedIndex);
   const hasMessages = messages.length > 0;
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewWidth, setReviewWidth] = useState(() => {
@@ -4796,7 +4788,14 @@ function ChatView({
   const reviewMessage =
     reviewRounds.find((message) => message.runId === reviewRunID) ||
     reviewRounds.at(-1);
-  const changes = reviewMessage?.changes || [];
+  const reviewDetails = reviewMessage?.runId
+    ? historicalRuns[reviewMessage.runId]
+    : undefined;
+  useEffect(() => {
+    if (reviewOpen && reviewTab === 'changes' && !reviewDetails)
+      loadHistoricalRun(reviewMessage);
+  }, [loadHistoricalRun, reviewDetails, reviewMessage, reviewOpen, reviewTab]);
+  const changes = reviewMessage?.changes || emptyReviewChanges;
   const currentChange =
     changes.find((change) => change.path === selectedChange) || changes[0];
   const [copiedMessage, setCopiedMessage] = useState('');
@@ -4944,6 +4943,21 @@ function ChatView({
   };
   const imageDragDepth = useRef(0);
   const followBottom = useRef(true);
+  const historyScroll = useRef<{ top: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const area = scrollArea.current;
+    const anchor = historyScroll.current;
+    if (!area || !anchor) return;
+    historyScroll.current = null;
+    area.scrollTop = anchor.top + area.scrollHeight - anchor.height;
+  }, [historyStart]);
+  const revealEarlierMessages = () => {
+    const area = scrollArea.current;
+    if (!area) return;
+    followBottom.current = false;
+    historyScroll.current = { top: area.scrollTop, height: area.scrollHeight };
+    setHistoryLimit(messages.length - historyStart + chatHistoryBatchSize);
+  };
   const chatViewportRef = useChatViewport(() => {
     const area = scrollArea.current;
     if (area && followBottom.current) area.scrollTop = area.scrollHeight;
@@ -5102,7 +5116,7 @@ function ChatView({
     };
   }, [hasMessages, sessionLoading]);
   useEffect(() => {
-    if (!messageFocus || sessionLoading || !hasMessages) return;
+    if (!messageFocus || sessionLoading || focusedIndex < 0) return;
     followBottom.current = false;
     const frame = requestAnimationFrame(() => {
       const element = Array.from(
@@ -5116,7 +5130,7 @@ function ChatView({
       element.classList.add('ws-message-search-hit');
     });
     return () => cancelAnimationFrame(frame);
-  }, [messageFocus, sessionLoading, hasMessages]);
+  }, [messageFocus, sessionLoading, focusedIndex]);
   if (!agent)
     return (
       <section className="ws-chat-page is-empty">
@@ -5301,7 +5315,13 @@ function ChatView({
             )}
             {!sessionLoading && hasMessages && (
               <div className="ws-chat-thread" ref={thread}>
-                {messages.map((message, index) => {
+                {historyStart > 0 && (
+                  <Button variant="ghost" onClick={revealEarlierMessages}>
+                    {t('Load earlier')}
+                  </Button>
+                )}
+                {messages.slice(historyStart).map((message, windowIndex) => {
+                  const index = windowIndex + historyStart;
                   const messageKey = message.id || `${message.role}-${index}`;
                   const previousPrompt = previousPrompts[index];
                   const terminal = isTerminalStatus(message.status);
@@ -5322,14 +5342,18 @@ function ChatView({
                   const processCollapsible = terminal || finalOutputStarted;
                   const activityExpanded =
                     expandedActivity[messageKey] ?? !processCollapsible;
-                  const activityItems = message.activityLog?.length
-                    ? message.activityLog
-                    : [
-                        {
-                          id: 'working',
-                          label: message.activity || 'Working',
-                        },
-                      ];
+                  const historyStatus = message.runId
+                    ? historicalRuns[message.runId]
+                    : undefined;
+                  const activityItems =
+                    message.activityLog?.length || terminal
+                      ? message.activityLog || []
+                      : [
+                          {
+                            id: 'working',
+                            label: message.activity || 'Working',
+                          },
+                        ];
                   const processActivityItems = activityItems.filter(
                     (item) =>
                       item.kind === 'update' ||
@@ -5374,12 +5398,14 @@ function ChatView({
                                 type="button"
                                 className={`ws-chat-response-meta ${terminal ? 'is-complete' : 'is-running'}`}
                                 aria-expanded={activityExpanded}
-                                onClick={() =>
+                                onClick={() => {
+                                  if (!activityExpanded)
+                                    loadHistoricalRun(message);
                                   setExpandedActivity((current) => ({
                                     ...current,
                                     [messageKey]: !activityExpanded,
-                                  }))
-                                }
+                                  }));
+                                }}
                               >
                                 {message.context?.delegated && (
                                   <span className="ws-delegated-author">
@@ -5436,12 +5462,28 @@ function ChatView({
                                 />
                               )}
                             {!awaitingApproval &&
-                              (activityExpanded || !processCollapsible) && (
-                                <ProcessTranscript
-                                  items={visibleProcessItems}
-                                  live={!processCollapsible}
-                                />
-                              )}
+                              (activityExpanded || !processCollapsible) &&
+                              (historyStatus === 'loading' ? (
+                                  <output className="ws-chat-current-status">
+                                    {t('Loading execution details…')}
+                                  </output>
+                                ) : historyStatus === 'failed' ? (
+                                  <Button
+                                    variant="ghost"
+                                    onClick={() => loadHistoricalRun(message)}
+                                  >
+                                    {t('Could not load execution details. Retry')}
+                                  </Button>
+                                ) : visibleProcessItems.length ? (
+                                  <ProcessTranscript
+                                    items={visibleProcessItems}
+                                    live={!processCollapsible}
+                                  />
+                                ) : (
+                                  <output className="ws-chat-current-status">
+                                    {t('No execution details were reported.')}
+                                  </output>
+                                ))}
                             {!awaitingApproval &&
                               !processCollapsible &&
                               !hasActiveTool && (
@@ -6203,6 +6245,10 @@ function ChatView({
                 key={reviewMessage?.runId}
                 runId={reviewMessage?.runId || ''}
                 reportedChanges={changes}
+                detailsStatus={
+                  typeof reviewDetails === 'string' ? reviewDetails : undefined
+                }
+                onRetryDetails={() => loadHistoricalRun(reviewMessage)}
                 selectedPath={selectedChange || currentChange?.path || ''}
                 turn={reviewRounds.indexOf(reviewMessage!) + 1}
                 branch={workspaceBranch}
@@ -6929,6 +6975,8 @@ function changeStats(change: ReviewChange) {
 function CodeReview({
   runId,
   reportedChanges,
+  detailsStatus,
+  onRetryDetails,
   selectedPath,
   turn,
   branch,
@@ -6938,6 +6986,8 @@ function CodeReview({
 }: {
   runId: string;
   reportedChanges: ReviewChange[];
+  detailsStatus?: 'loading' | 'failed';
+  onRetryDetails: () => void;
   selectedPath: string;
   turn: number;
   branch: string;
@@ -6945,6 +6995,7 @@ function CodeReview({
   onTurn: (runId: string) => void;
   onSelect: (path: string) => void;
 }) {
+  const { t } = useI18n();
   const [workspaceChanges, setWorkspaceChanges] = useState<
     ReviewChange[] | null
   >(null);
@@ -6966,17 +7017,11 @@ function CodeReview({
       .inspectWorkspace(runId, 'diff')
       .then((result) => {
         setWorkspaceRoot(result.root);
-        setWorkspaceChanges(
-          mergeWorkspaceChanges(
-            splitWorkspaceDiff(result.content),
-            reportedChanges,
-            result.root,
-          ),
-        );
+        setWorkspaceChanges(splitWorkspaceDiff(result.content));
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
-  }, [reportedChanges, runId]);
+  }, [runId]);
   useEffect(() => {
     if (!runId) return;
     let cancelled = false;
@@ -6991,13 +7036,7 @@ function CodeReview({
       .then((result) => {
         if (!cancelled) {
           setWorkspaceRoot(result.root);
-          setWorkspaceChanges(
-            mergeWorkspaceChanges(
-              splitWorkspaceDiff(result.content),
-              reportedChanges,
-              result.root,
-            ),
-          );
+          setWorkspaceChanges(splitWorkspaceDiff(result.content));
         }
       })
       .catch((err) => {
@@ -7009,8 +7048,14 @@ function CodeReview({
     return () => {
       cancelled = true;
     };
-  }, [reportedChanges, runId]);
-  const changes = workspaceChanges?.length ? workspaceChanges : reportedChanges;
+  }, [runId]);
+  const changes = useMemo(
+    () =>
+      workspaceChanges
+        ? mergeWorkspaceChanges(workspaceChanges, reportedChanges, workspaceRoot)
+        : reportedChanges,
+    [reportedChanges, workspaceChanges, workspaceRoot],
+  );
   const current =
     changes.find(
       (change) =>
@@ -7137,11 +7182,17 @@ function CodeReview({
             />
           </nav>
         </div>
+      ) : detailsStatus === 'failed' ? (
+        <Button variant="ghost" onClick={onRetryDetails}>
+          {t('Could not load execution details. Retry')}
+        </Button>
       ) : (
         <p className="ws-review-empty">
           {loading
             ? 'Loading workspace diff…'
-            : 'No file changes were reported.'}
+            : detailsStatus === 'loading'
+              ? t('Loading execution details…')
+              : 'No file changes were reported.'}
         </p>
       )}
     </div>
