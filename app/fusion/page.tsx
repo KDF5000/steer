@@ -4591,6 +4591,7 @@ function WorkspaceChatView(
 }
 
 const chatHistoryBatchSize = 40;
+const chatHistoryScrollThreshold = 160;
 const emptyReviewChanges: ReviewChange[] = [];
 
 function ChatView({
@@ -4943,7 +4944,13 @@ function ChatView({
   };
   const imageDragDepth = useRef(0);
   const followBottom = useRef(true);
+  const historyBoundary = useRef<HTMLDivElement>(null);
   const historyScroll = useRef<{ top: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const area = scrollArea.current;
+    if (area && followBottom.current && hasMessages && !sessionLoading)
+      area.scrollTop = area.scrollHeight;
+  }, [hasMessages, sessionLoading]);
   useLayoutEffect(() => {
     const area = scrollArea.current;
     const anchor = historyScroll.current;
@@ -4951,13 +4958,25 @@ function ChatView({
     historyScroll.current = null;
     area.scrollTop = anchor.top + area.scrollHeight - anchor.height;
   }, [historyStart]);
-  const revealEarlierMessages = () => {
+  useEffect(() => {
     const area = scrollArea.current;
-    if (!area) return;
-    followBottom.current = false;
-    historyScroll.current = { top: area.scrollTop, height: area.scrollHeight };
-    setHistoryLimit(messages.length - historyStart + chatHistoryBatchSize);
-  };
+    const boundary = historyBoundary.current;
+    if (!area || !boundary || sessionLoading) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting || historyScroll.current) return;
+        followBottom.current = false;
+        historyScroll.current = {
+          top: area.scrollTop,
+          height: area.scrollHeight,
+        };
+        setHistoryLimit(messages.length - historyStart + chatHistoryBatchSize);
+      },
+      { root: area, rootMargin: `${chatHistoryScrollThreshold}px 0px 0px` },
+    );
+    observer.observe(boundary);
+    return () => observer.disconnect();
+  }, [historyStart, messages.length, sessionLoading]);
   const chatViewportRef = useChatViewport(() => {
     const area = scrollArea.current;
     if (area && followBottom.current) area.scrollTop = area.scrollHeight;
@@ -5286,13 +5305,11 @@ function ChatView({
           <div
             className="ws-chat-center"
             ref={scrollArea}
-            onScroll={() => {
-              const area = scrollArea.current;
-              if (area) {
-                followBottom.current =
-                  area.scrollHeight - area.scrollTop - area.clientHeight < 100;
-                setShowScrollToBottom(!followBottom.current);
-              }
+            onScroll={(event) => {
+              const area = event.currentTarget;
+              followBottom.current =
+                area.scrollHeight - area.scrollTop - area.clientHeight < 100;
+              setShowScrollToBottom(!followBottom.current);
             }}
           >
             {sessionLoading && (
@@ -5316,9 +5333,7 @@ function ChatView({
             {!sessionLoading && hasMessages && (
               <div className="ws-chat-thread" ref={thread}>
                 {historyStart > 0 && (
-                  <Button variant="ghost" onClick={revealEarlierMessages}>
-                    {t('Load earlier')}
-                  </Button>
+                  <div ref={historyBoundary} aria-hidden="true" />
                 )}
                 {messages.slice(historyStart).map((message, windowIndex) => {
                   const index = windowIndex + historyStart;
