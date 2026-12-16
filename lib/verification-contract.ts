@@ -47,6 +47,22 @@ export type VerificationWindowEvidence = {
     checks: { label: string; actual: number | null; minimum?: number }[];
   }[];
 };
+export type VerificationTimingSegment = {
+  id: string;
+  label: string;
+  stage_id?: string;
+  started_at?: number;
+  finished_at?: number;
+  duration_sec?: number;
+  clock_host?: string;
+};
+export type VerificationEvidenceReference = {
+  id: string;
+  label?: string;
+  host?: string;
+  locator?: string;
+  artifact_name?: string;
+};
 export type VerificationResult = VerificationCoordinate & {
   id: string;
   title: string;
@@ -54,6 +70,12 @@ export type VerificationResult = VerificationCoordinate & {
   metrics: Record<string, number | null>;
   evidence?: VerificationWindowEvidence[];
   error?: string;
+  started_at?: number;
+  finished_at?: number;
+  duration_sec?: number;
+  source?: string;
+  operations?: string[];
+  evidence_ref_ids?: string[];
 };
 export type VerificationProtocol = {
   schema_version: 'steer.verification.run.v1';
@@ -93,6 +115,8 @@ export type VerificationProtocol = {
   metrics: Record<string, number | null>;
   windows?: VerificationWindow[];
   metric_sources?: Record<string, string>;
+  timing?: { segments: VerificationTimingSegment[] };
+  evidence_refs?: VerificationEvidenceReference[];
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);

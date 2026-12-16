@@ -28,7 +28,10 @@ import {
 } from '@/lib/verification-changes';
 import { VerificationTriage } from './verification-triage';
 import { PersistentObservation } from './verification-monitor';
-import { VerificationCases } from './verification-cases';
+import {
+  VerificationDetailWorkbench,
+  type VerificationWorkbenchHandle,
+} from './verification-detail-workbench';
 import {
   ProtocolMetrics,
   ProtocolSummary,
@@ -541,9 +544,11 @@ export function VerificationHistory({
 function VerificationFailureOverview({
   run,
   protocol,
+  onShowFailures,
 }: {
   run: VerificationRunRecord;
   protocol?: VerificationProtocol;
+  onShowFailures?: () => void;
 }) {
   const { caseRows, gateRows, rows } = failureSummaryRows(run, protocol);
   const visibleRows = rows.slice(0, 8);
@@ -581,25 +586,31 @@ function VerificationFailureOverview({
                   {caseRows.length > 0
                     ? `${caseRows.length} 个失败 Case`
                     : '未收到失败 Case 明细'}
-                  {gateRows.length > 0 &&
-                    ` · ${gateRows.length} 项门禁未通过`}
+                  {gateRows.length > 0 && ` · ${gateRows.length} 项门禁未通过`}
                 </p>
               </div>
             </div>
           </div>
-          {(run.triageReport || conclusion) && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                document
-                  .getElementById('verification-ai-triage')
-                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-              }
-            >
-              <Stethoscope /> 查看完整 AI 排障
-            </Button>
-          )}
+          <div className="flex flex-wrap gap-2">
+            {onShowFailures && (
+              <Button size="sm" variant="outline" onClick={onShowFailures}>
+                查看失败 Case
+              </Button>
+            )}
+            {(run.triageReport || conclusion) && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  document
+                    .getElementById('verification-ai-triage')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                }
+              >
+                <Stethoscope /> 查看完整 AI 排障
+              </Button>
+            )}
+          </div>
         </div>
         <div className="mt-4 rounded-lg border border-destructive/15 bg-background/80 px-4 py-3.5">
           <div className="flex items-center gap-2 text-xs font-semibold text-destructive">
@@ -679,8 +690,7 @@ function VerificationFailureOverview({
         </div>
       ) : (
         <p className="px-5 py-4 text-xs text-muted-foreground">
-          执行节点未回传逐项失败明细，请继续查看门禁判定、日志和 Agent
-          会话。
+          执行节点未回传逐项失败明细，请继续查看门禁判定、日志和 Agent 会话。
         </p>
       )}
     </section>
@@ -703,6 +713,7 @@ export function VerificationRunDetail({
   onTriage: () => void;
 }) {
   const [detailTab, setDetailTab] = useState('results');
+  const workbench = useRef<VerificationWorkbenchHandle>(null);
   const coverageTabRef = useRef<HTMLButtonElement>(null);
   const events = run.chaosJson?.events ?? [];
   const active = isVerificationActive(run);
@@ -765,7 +776,11 @@ export function VerificationRunDetail({
       >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3 text-xs text-muted-foreground">
           <VerificationStatus status={run.status} />
-          {run.finishedAt && <span>整轮耗时 {duration(run)}</span>}
+          {run.finishedAt && (
+            <span title="平台运行记录的起止时间，包含 Agent 准备、报告回传和同步">
+              平台整轮耗时 {duration(run)}
+            </span>
+          )}
           {(run.commitFrom || run.commitTo) && (
             <span
               className="inline-flex items-center gap-1.5 font-mono"
@@ -786,9 +801,21 @@ export function VerificationRunDetail({
         )}
       </VerificationSection>
       {run.status === 'failed' && (
-        <VerificationFailureOverview run={run} protocol={protocol} />
+        <VerificationFailureOverview
+          run={run}
+          protocol={protocol}
+          onShowFailures={() => workbench.current?.showFailures()}
+        />
       )}
-      {protocol && <ProtocolSummary protocol={protocol} />}
+      {run.stage !== 'monitor' && (protocol || !generic) && (
+        <VerificationDetailWorkbench
+          key={run.id}
+          run={run}
+          protocol={protocol}
+          onOpenSession={onOpenSession}
+          commandRef={workbench}
+        />
+      )}
       {relatedChanges.created.length > 0 && (
         <VerificationSection
           title={`本轮创建的 MR / PR · ${relatedChanges.created.length}`}
@@ -806,10 +833,10 @@ export function VerificationRunDetail({
         <TabsList
           aria-label="运行详情内容"
           variant="line"
-          className="h-11 w-full justify-start border-b border-border"
+          className="h-11 w-full max-w-full justify-start overflow-x-auto border-b border-border"
         >
           <TabsTrigger value="results" className="flex-none px-4">
-            结果与用例
+            验收与证据
           </TabsTrigger>
           <TabsTrigger
             ref={coverageTabRef}
@@ -829,8 +856,8 @@ export function VerificationRunDetail({
         </TabsList>
         <TabsContent value="results" keepMounted className="space-y-4">
           <VerificationGateChecks run={run} />
-          {run.stage !== 'monitor' &&
-            (generic ? (
+          {run.stage !== 'monitor' && generic && (
+            <Foldout title="完整应验矩阵与覆盖证据">
               <VerificationProtocolResults
                 key={run.id}
                 onShowCoverage={() => {
@@ -839,12 +866,8 @@ export function VerificationRunDetail({
                 }}
                 value={run.executionJson.test_protocol}
               />
-            ) : (
-              <>
-                <VerificationMetrics run={run} />
-                <VerificationCases key={run.id} run={run} />
-              </>
-            ))}
+            </Foldout>
+          )}
           {!active &&
             (run.status === 'failed' ||
               (run.triageStatus && run.triageStatus !== 'none') ||
