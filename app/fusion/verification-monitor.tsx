@@ -2,7 +2,6 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { steer } from '@/lib/steer-client';
-import { cn } from '@/lib/utils';
 import {
   VerificationBadge,
   VerificationSection,
@@ -74,10 +73,10 @@ export function PersistentObservation({
   const incidents = [...(observation.incidents ?? [])].sort(
     (a, b) => b.timestamp - a.timestamp,
   );
-  const unresolvedCount = incidents.filter(
+  const pendingIncidents = incidents.filter(
     (incident) => !incident.resolved_at,
-  ).length;
-  const recentIncidents = incidents.slice(0, 2);
+  );
+  const recentPending = pendingIncidents.slice(0, 2);
   const sampleAt = window.window_start
     ? window.window_end
     : observation.observed_at;
@@ -103,10 +102,8 @@ export function PersistentObservation({
               { label: '最近采样', value: date(sampleAt) },
               { label: '常驻任务实例', value: `${cohorts.length} 个` },
               {
-                label: '异常事件',
-                value: incidents.length
-                  ? `${unresolvedCount} 未恢复 / ${incidents.length} 总`
-                  : '无',
+                label: '待处理事件',
+                value: `${pendingIncidents.length} 条`,
               },
             ].map((item) => (
               <div
@@ -131,24 +128,17 @@ export function PersistentObservation({
           </p>
         )}
 
-        {recentIncidents.length > 0 && (
+        {recentPending.length > 0 && (
           <div className="mt-4 space-y-2">
-            {recentIncidents.map((incident) => (
+            {recentPending.map((incident) => (
               <article
                 key={incident.id}
                 className="rounded-lg border border-rose-200/70 bg-rose-50/60 px-3 py-2.5 dark:border-rose-950 dark:bg-rose-950/20"
               >
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
                   <time>{date(incident.timestamp)}</time>
-                  <span
-                    className={cn(
-                      'font-medium',
-                      incident.resolved_at
-                        ? 'text-muted-foreground'
-                        : 'text-rose-700 dark:text-rose-300',
-                    )}
-                  >
-                    {incident.resolved_at ? '已处理' : '未解决'}
+                  <span className="font-medium text-rose-700 dark:text-rose-300">
+                    待处理
                   </span>
                 </div>
                 <p className="mt-1 text-xs leading-5 wrap-anywhere">
@@ -163,7 +153,7 @@ export function PersistentObservation({
           <details className="group mt-4 rounded-lg border border-border bg-background/40">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2.5 text-xs font-medium marker:hidden [&::-webkit-details-marker]:hidden">
               <span>
-                任务实例与全部事件
+                任务实例与事件记录
                 <span className="ml-2 font-normal text-muted-foreground">
                   {cohorts.length} 个实例 · {incidents.length} 条事件
                 </span>
@@ -214,7 +204,7 @@ export function PersistentObservation({
                     >
                       <span className="text-muted-foreground">
                         {date(incident.timestamp)} ·{' '}
-                        {incident.resolved_at ? '已处理' : '未解决'}
+                        {incident.resolved_at ? '已处理' : '待处理'}
                       </span>
                       <p>{incident.message}</p>
                     </li>
