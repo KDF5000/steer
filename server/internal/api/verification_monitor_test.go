@@ -121,8 +121,53 @@ func TestVerificationMonitorHTTPPersistence(t *testing.T) {
 	if run.Status != "failed" || run.AdvanceCursor || !run.FreezeRequired {
 		t.Fatal("accepted open monitor failure")
 	}
+	daily := store.VerificationRun{Stage: "full", Status: "passed", AdvanceCursor: true,
+		ExecutionJSON: json.RawMessage(`{"persistent_observation":{"schema_version":"steer.verification.observation.v1","status":"failed","continuous":false,"blocking":false,"retest_policy":"daily_fresh_execution"}}`),
+		VerdictJSON:   json.RawMessage(`{"checks":[{"name":"persistent_observation","status":"observe","blocking":false}]}`)}
+	s.enforceVerificationMonitor(ctx, &daily, suite)
+	if daily.Status != "passed" || !daily.AdvanceCursor {
+		t.Fatal("history blocked fresh daily experiment")
+	}
+	failed := daily
+	failed.Status = "failed"
+	failed.AdvanceCursor = false
+	failed.ErrorMessage = "current checksum mismatch"
+	s.enforceVerificationMonitor(ctx, &failed, suite)
+	if failed.Status != "failed" || failed.AdvanceCursor || failed.ErrorMessage != "current checksum mismatch" {
+		t.Fatal("daily policy erased current failure")
+	}
+	strict := daily
+	strict.VerdictJSON = json.RawMessage(`{"checks":[{"name":"persistent_observation","status":"observe","blocking":true}]}`)
+	s.enforceVerificationMonitor(ctx, &strict, suite)
+	if strict.Status != "failed" {
+		t.Fatal("blocking check bypassed")
+	}
+	missingSuite := suite
+	missingSuite.ID = "missing"
+	missing := daily
+	s.enforceVerificationMonitor(ctx, &missing, missingSuite)
+	if missing.Status != "failed" {
+		t.Fatal("accepted missing heartbeat")
+	}
+	for i, status := range []string{"unknown", "starting"} {
+		send(3+i, token, status, incident, 200)
+		unknown := daily
+		s.enforceVerificationMonitor(ctx, &unknown, suite)
+		if unknown.Status != "failed" {
+			t.Fatal("accepted unknown heartbeat")
+		}
+	}
+	stale, _ := json.Marshal(map[string]any{"schema_version": "steer.verification.observation.v1", "status": "failed", "observed_at": time.Now().Add(-10 * time.Minute).Unix(), "controller": "test", "cohorts": []any{map[string]string{"id": "driver", "status": "failed"}}})
+	if err := st.RecordVerificationMonitor(ctx, store.VerificationMonitor{SuiteID: suite.ID, WorkspaceID: ws.ID, Sequence: 5, Snapshot: stale}); err != nil {
+		t.Fatal(err)
+	}
+	expired := daily
+	s.enforceVerificationMonitor(ctx, &expired, suite)
+	if expired.Status != "failed" {
+		t.Fatal("accepted stale observation")
+	}
 	incident[0].(map[string]any)["resolved_at"] = time.Now().Unix()
-	send(3, token, "healthy", incident, 200)
+	send(6, token, "healthy", incident, 200)
 	run.Status = "passed"
 	run.AdvanceCursor = true
 	run.FreezeRequired = false
@@ -133,5 +178,24 @@ func TestVerificationMonitorHTTPPersistence(t *testing.T) {
 	runs, _ = st.ListVerificationRuns(ctx, ws.ID, suite.ID, 20)
 	if len(runs) != 1 || runs[0].Status != "failed" {
 		t.Fatal("recovery erased historical failure")
+	}
+}
+
+func TestNonBlockingPersistentCheck(t *testing.T) {
+	for _, tt := range []struct {
+		raw  string
+		want bool
+	}{
+		{`{"checks":[{"name":"persistent_observation","status":"observe","blocking":false}]}`, true},
+		{`{}`, false},
+		{`{"checks":[{"name":"persistent_observation","status":"observe"}]}`, false},
+		{`{"checks":[{"name":"persistent_observation","status":"fail","blocking":false}]}`, false},
+		{`{"checks":[{"name":"persistent_observation","status":"observe","blocking":true}]}`, false},
+		{`{"checks":[{"name":"persistent_observation","status":"observe","blocking":false},{"name":"persistent_observation","status":"observe","blocking":true}]}`, false},
+		{`{"checks":[{"name":"persistent_observation","status":"observe","blocking":false},{"name":"persistent_observation","status":"observe","blocking":false}]}`, false},
+	} {
+		if got := nonBlockingPersistentCheck(json.RawMessage(tt.raw)); got != tt.want {
+			t.Fatalf("%s: got %v", tt.raw, got)
+		}
 	}
 }

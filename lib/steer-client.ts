@@ -1951,6 +1951,15 @@ export interface VerificationRunRecord {
       sdk?: string;
       driver?: string;
       selection_reason?: string;
+      duration_sec?: number;
+      started_at?: number;
+      finished_at?: number;
+      evidence_refs?: Array<{
+        label?: string;
+        host?: string;
+        locator?: string;
+        artifact_name?: string;
+      }>;
     }>;
   };
   chaosJson: {
