@@ -91,17 +91,15 @@ function Timeline({
   entries,
   selected,
   onSelect,
-  active,
 }: {
   entries: DetailTimeline[];
   selected: string;
   onSelect: (entry: DetailTimeline) => void;
-  active: boolean;
 }) {
   const intervals = entries.filter(
     (r) => r.startedAt !== undefined && r.finishedAt !== undefined,
   );
-  if (!intervals.length && !active) {
+  if (!intervals.length) {
     return (
       <VerificationSection
         title="测试分类与结果"
@@ -154,11 +152,7 @@ function Timeline({
   return (
     <VerificationSection
       title="测试时间轴"
-      description={
-        intervals.length
-          ? '点击测试行筛选下方用例。'
-          : '等待执行节点回传阶段时间。'
-      }
+      description="点击测试行筛选下方用例。"
       action={
         span > 0 && (
           <span className="text-xs text-muted-foreground tabular-nums">
@@ -194,9 +188,7 @@ function Timeline({
           </div>
           {entries.length === 0 ? (
             <p className="py-7 text-center text-xs text-muted-foreground">
-              {active
-                ? '测试正在准备或执行，尚未收到阶段记录。'
-                : '未记录测试类别和执行时间。'}
+              未记录测试类别和执行时间。
             </p>
           ) : (
             entries.map((row) => {
@@ -774,17 +766,20 @@ export function VerificationDetailWorkbench({
           </div>
         </VerificationSection>
       )}
-      <Timeline
-        entries={entries}
-        selected={selectedTime}
-        active={active}
-        onSelect={(entry) => {
-          setStage(entry.stage || '');
-          setFacets(entry.facet ? { [entry.facet.id]: entry.facet.value } : {});
-          setSelectedTime(entry.id);
-          setLimit(50);
-        }}
-      />
+      {!active && (
+        <Timeline
+          entries={entries}
+          selected={selectedTime}
+          onSelect={(entry) => {
+            setStage(entry.stage || '');
+            setFacets(
+              entry.facet ? { [entry.facet.id]: entry.facet.value } : {},
+            );
+            setSelectedTime(entry.id);
+            setLimit(50);
+          }}
+        />
+      )}
       {!active && (
         <VerificationSection
           id="verification-detail-cases"
