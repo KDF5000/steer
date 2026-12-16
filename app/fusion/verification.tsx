@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   Dialog,
   DialogContent,
@@ -448,6 +449,7 @@ function SuiteWorkspace({
   const [settingsVersion, setSettingsVersion] = useState(0);
   const detailAnchor = useRef<HTMLDivElement>(null);
   const latest = runs?.find((run) => run.stage !== 'monitor');
+  const runsLoading = runs === null && !runError;
   const selected = runs?.find((run) => run.id === selectedRunId);
   const fastPoll =
     suite.status === 'running' ||
@@ -848,16 +850,22 @@ function SuiteWorkspace({
               </div>
             </VerificationSection>
           ) : (
-            !runError && (
-              <VerificationEmpty title="正在读取最近一次运行">
-                验证结果和门禁指标会显示在这里。
-              </VerificationEmpty>
+            runsLoading && (
+              <VerificationSection
+                title="最近一次验证"
+                description={<output>正在读取最近一次运行…</output>}
+              >
+                <div className={verificationSectionPadding} aria-hidden="true">
+                  <Skeleton className="h-4 w-56 max-w-full motion-reduce:animate-none" />
+                </div>
+              </VerificationSection>
             )
           )}
 
           <VerificationMonitor
             key={suite.id}
             suiteId={suite.id}
+            hidden={runsLoading}
             enabled={
               (
                 suite.profileJson?.long_running as
@@ -867,7 +875,7 @@ function SuiteWorkspace({
             }
           />
 
-          {!latest && (
+          {!latest && !runsLoading && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
                 <GitCommitHorizontal className="size-3.5 shrink-0" />

@@ -225,15 +225,17 @@ export function PersistentObservation({
 export function VerificationMonitor({
   suiteId,
   enabled = false,
+  hidden = false,
 }: {
   suiteId: string;
   enabled?: boolean;
+  hidden?: boolean;
 }) {
   const [data, setData] = useState<{
     suiteId: string;
     lastSeenAt: string;
     snapshot: unknown;
-  } | null>(null);
+  } | null>();
   const [error, setError] = useState('');
   const [now, setNow] = useState(0);
   useEffect(() => {
@@ -258,7 +260,8 @@ export function VerificationMonitor({
       clearInterval(timer);
     };
   }, [suiteId]);
-  if (!data && !enabled && !error) return null;
+  if (hidden || (!error && (data === undefined || (!data && !enabled))))
+    return null;
   if (data && !error) {
     return (
       <PersistentObservation
