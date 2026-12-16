@@ -142,6 +142,44 @@ function duration(run: VerificationRunRecord) {
     .join(' ');
 }
 
+export function VerificationRunMeta({
+  run,
+  className,
+}: {
+  run: VerificationRunRecord;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        'flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground',
+        className,
+      )}
+    >
+      <VerificationStatus status={run.status} />
+      <span>
+        {verificationStages.find((stage) => stage.id === run.stage)?.title ??
+          run.stage}
+      </span>
+      <span title="平台记录的运行开始时间">
+        <Clock3 className="mr-1.5 inline size-3.5" />
+        {formatTime(run.startedAt || run.createdAt)}
+      </span>
+      {run.finishedAt && (
+        <span title="包含 Agent 准备、执行、报告回传和平台落库的整轮耗时">
+          耗时 {duration(run)}
+        </span>
+      )}
+      <span className="font-mono" title={run.id}>
+        {run.id}
+      </span>
+      <span>{triggerLabel(run)}</span>
+      {run.dryRun && <span>Dry run</span>}
+      {run.withChaos && <span>故障演练</span>}
+    </div>
+  );
+}
+
 type FailureSummaryRow = {
   key: string;
   kind: 'Case' | '门禁';
@@ -296,11 +334,17 @@ export function VerificationEmpty({
   );
 }
 
-export function VerificationMetrics({ run }: { run: VerificationRunRecord }) {
+export function VerificationMetrics({
+  run,
+  embedded = false,
+}: {
+  run: VerificationRunRecord;
+  embedded?: boolean;
+}) {
   if (run.executionJson?.test_protocol !== undefined) {
     const parsed = parseVerificationProtocol(run.executionJson.test_protocol);
     return parsed.value ? (
-      <ProtocolSummary protocol={parsed.value} />
+      <ProtocolSummary protocol={parsed.value} embedded={embedded} />
     ) : (
       <p
         role="alert"
@@ -318,8 +362,14 @@ export function VerificationMetrics({ run }: { run: VerificationRunRecord }) {
       !row.failed_iterations,
   ).length;
   return (
-    <div className="rounded-xl border border-border bg-card p-4">
-      <p className="text-sm font-medium">
+    <div
+      className={
+        embedded
+          ? 'text-xs text-muted-foreground'
+          : 'rounded-xl border border-border bg-card p-4'
+      }
+    >
+      <p className={embedded ? '' : 'text-sm font-medium'}>
         {rows.length
           ? `已回传 ${rows.length} 条执行记录 · 实际通过 ${passing} 条`
           : '未收到执行明细'}
@@ -541,14 +591,16 @@ export function VerificationHistory({
   );
 }
 
-function VerificationFailureOverview({
+export function VerificationFailureOverview({
   run,
   protocol,
   onShowFailures,
+  onShowTriage,
 }: {
   run: VerificationRunRecord;
   protocol?: VerificationProtocol;
   onShowFailures?: () => void;
+  onShowTriage?: () => void;
 }) {
   const { caseRows, gateRows, rows } = failureSummaryRows(run, protocol);
   const visibleRows = rows.slice(0, 8);
@@ -602,9 +654,14 @@ function VerificationFailureOverview({
                 size="sm"
                 variant="outline"
                 onClick={() =>
-                  document
-                    .getElementById('verification-ai-triage')
-                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                  onShowTriage
+                    ? onShowTriage()
+                    : document
+                        .getElementById('verification-ai-triage')
+                        ?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'start',
+                        })
                 }
               >
                 <Stethoscope /> 查看完整 AI 排障

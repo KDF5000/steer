@@ -242,8 +242,10 @@ function CountNotes({ rows }: { rows: VerificationExecution[] }) {
 
 export function ProtocolSummary({
   protocol: p,
+  embedded = false,
 }: {
   protocol: VerificationProtocol;
+  embedded?: boolean;
 }) {
   const rows = verificationExecutions(p);
   const known = p.plan.expected_results !== undefined;
@@ -285,7 +287,11 @@ export function ProtocolSummary({
       {cards.map((card) => (
         <div
           key={card.label}
-          className="min-w-0 rounded-xl border border-border bg-card p-4"
+          className={
+            embedded
+              ? 'min-w-0 rounded-lg border border-border bg-background/70 p-3.5'
+              : 'min-w-0 rounded-xl border border-border bg-card p-4'
+          }
         >
           <dt className="text-xs text-muted-foreground">{card.label}</dt>
           <dd className="mt-2 text-lg font-semibold tabular-nums">
