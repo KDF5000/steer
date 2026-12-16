@@ -183,18 +183,20 @@ type MessageReference struct {
 }
 
 type Message struct {
-	ID          string              `json:"id"`
-	WorkspaceID string              `json:"workspaceId"`
-	SessionID   string              `json:"sessionId"`
-	Role        string              `json:"role"`
-	Content     string              `json:"content"`
-	Status      string              `json:"status"`
-	RelayRunID  *string             `json:"relayRunId"`
-	Error       *string             `json:"error"`
-	CreatedAt   time.Time           `json:"createdAt"`
-	UpdatedAt   time.Time           `json:"updatedAt"`
-	Attachments []MessageAttachment `json:"attachments,omitempty"`
-	Context     *MessageContext     `json:"context,omitempty"`
+	RunStartedAt   *time.Time          `json:"runStartedAt,omitempty"`
+	RunCompletedAt *time.Time          `json:"runCompletedAt,omitempty"`
+	ID             string              `json:"id"`
+	WorkspaceID    string              `json:"workspaceId"`
+	SessionID      string              `json:"sessionId"`
+	Role           string              `json:"role"`
+	Content        string              `json:"content"`
+	Status         string              `json:"status"`
+	RelayRunID     *string             `json:"relayRunId"`
+	Error          *string             `json:"error"`
+	CreatedAt      time.Time           `json:"createdAt"`
+	UpdatedAt      time.Time           `json:"updatedAt"`
+	Attachments    []MessageAttachment `json:"attachments,omitempty"`
+	Context        *MessageContext     `json:"context,omitempty"`
 }
 
 type MessageAttachment struct {
@@ -508,8 +510,17 @@ func (s *Store) AgentReplyContentsForRun(ctx context.Context, wid, runID string)
 	return contents, rows.Err()
 }
 
+// Execution timestamps come from Relay usage snapshots, with task times for older runs.
+const messagesWithRunTimingSQL = `SELECT m.id,m.workspace_id,m.session_id,m.role,m.content,m.status,m.relay_run_id,m.error,m.created_at,m.updated_at,m.context,
+ COALESCE(u.started_at,t.started_at),
+ COALESCE(CASE WHEN u.synced THEN u.completed_at END,t.completed_at)
+ FROM messages m
+ LEFT JOIN run_usage u ON u.workspace_id=m.workspace_id AND u.relay_run_id=m.relay_run_id
+ LEFT JOIN tasks t ON t.workspace_id=m.workspace_id AND t.relay_run_id=m.relay_run_id
+`
+
 func (s *Store) Messages(ctx context.Context, wid, sessionID string) ([]Message, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id,workspace_id,session_id,role,content,status,relay_run_id,error,created_at,updated_at,context FROM messages WHERE workspace_id=$1 AND session_id=$2 ORDER BY created_at, CASE role WHEN 'user' THEN 0 ELSE 1 END, id`, wid, sessionID)
+	rows, err := s.pool.Query(ctx, messagesWithRunTimingSQL+`WHERE m.workspace_id=$1 AND m.session_id=$2 ORDER BY m.created_at, CASE m.role WHEN 'user' THEN 0 ELSE 1 END, m.id`, wid, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -517,7 +528,7 @@ func (s *Store) Messages(ctx context.Context, wid, sessionID string) ([]Message,
 	out := []Message{}
 	for rows.Next() {
 		var x Message
-		if err := rows.Scan(&x.ID, &x.WorkspaceID, &x.SessionID, &x.Role, &x.Content, &x.Status, &x.RelayRunID, &x.Error, &x.CreatedAt, &x.UpdatedAt, &x.Context); err != nil {
+		if err := rows.Scan(&x.ID, &x.WorkspaceID, &x.SessionID, &x.Role, &x.Content, &x.Status, &x.RelayRunID, &x.Error, &x.CreatedAt, &x.UpdatedAt, &x.Context, &x.RunStartedAt, &x.RunCompletedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, x)
@@ -549,8 +560,8 @@ func (s *Store) Messages(ctx context.Context, wid, sessionID string) ([]Message,
 
 func (s *Store) Message(ctx context.Context, wid, id string) (Message, error) {
 	var item Message
-	err := s.pool.QueryRow(ctx, `SELECT id,workspace_id,session_id,role,content,status,relay_run_id,error,created_at,updated_at,context FROM messages WHERE workspace_id=$1 AND id=$2`, wid, id).Scan(
-		&item.ID, &item.WorkspaceID, &item.SessionID, &item.Role, &item.Content, &item.Status, &item.RelayRunID, &item.Error, &item.CreatedAt, &item.UpdatedAt, &item.Context,
+	err := s.pool.QueryRow(ctx, messagesWithRunTimingSQL+`WHERE m.workspace_id=$1 AND m.id=$2`, wid, id).Scan(
+		&item.ID, &item.WorkspaceID, &item.SessionID, &item.Role, &item.Content, &item.Status, &item.RelayRunID, &item.Error, &item.CreatedAt, &item.UpdatedAt, &item.Context, &item.RunStartedAt, &item.RunCompletedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Message{}, ErrNotFound

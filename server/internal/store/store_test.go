@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KDF5000/relay"
 	"github.com/google/uuid"
 )
 
@@ -196,6 +197,55 @@ func TestConversationRunAndArtifact(t *testing.T) {
 	shared, err := s.SharedConversationByToken(ctx, shareHash)
 	if err != nil || string(shared.Snapshot) != string(snapshot) || shared.SessionID != sessionID {
 		t.Fatalf("invalid share: %+v, %v", shared, err)
+	}
+}
+
+func TestMessageExecutionTimingSurvivesHistoryReplay(t *testing.T) {
+	s, wid := testStore(t)
+	ctx := context.Background()
+	agent, err := s.CreateAgent(ctx, wid, Agent{Name: "Builder", RuntimeProvider: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionID, runID := uuid.NewString(), uuid.NewString()
+	if _, err := s.EnsureSession(ctx, wid, sessionID, "Timing test", agent.ID, nil, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, agentMessage, task, err := s.SaveTaskRun(ctx, wid, sessionID, agent.ID, "Run", runID, "running", Task{ID: uuid.NewString(), Source: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	startedAt := time.Now().UTC().Truncate(time.Second).Add(-21 * 24 * time.Hour)
+	completedAt := startedAt.Add(23*time.Minute + 26*time.Second)
+	if _, err := s.pool.Exec(ctx, `UPDATE tasks SET started_at=$2,completed_at=$3 WHERE id=$1`, task.ID, startedAt.Add(-time.Second), completedAt.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateRun(ctx, wid, runID, "succeeded", "Finished", nil, 4); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := s.Message(ctx, wid, agentMessage.ID)
+	if err != nil || legacy.RunStartedAt == nil || !legacy.RunStartedAt.Equal(startedAt.Add(-time.Second)) ||
+		legacy.RunCompletedAt == nil || !legacy.RunCompletedAt.Equal(completedAt.Add(time.Minute)) {
+		t.Fatalf("historical task timing fallback: %+v, %v", legacy, err)
+	}
+	if err := s.SaveRunUsage(ctx, wid, relay.Run{ID: runID, Status: relay.RunSucceeded, StartedAt: &startedAt, CompletedAt: &completedAt}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateRun(ctx, wid, runID, "succeeded", "Replayed history", nil, 4); err != nil {
+		t.Fatal(err)
+	}
+	messages, err := s.Messages(ctx, wid, sessionID)
+	if err != nil || len(messages) != 2 {
+		t.Fatalf("conversation messages: %d, %v", len(messages), err)
+	}
+	if messages[0].RunStartedAt != nil || messages[0].RunCompletedAt != nil {
+		t.Fatal("user message inherited execution timing")
+	}
+	reply := messages[1]
+	if reply.RunStartedAt == nil || !reply.RunStartedAt.Equal(startedAt) ||
+		reply.RunCompletedAt == nil || !reply.RunCompletedAt.Equal(completedAt) ||
+		reply.UpdatedAt.Sub(*reply.RunCompletedAt) < 20*24*time.Hour {
+		t.Fatalf("history replay changed the execution timing: %+v", reply)
 	}
 }
 

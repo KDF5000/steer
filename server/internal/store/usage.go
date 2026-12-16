@@ -60,7 +60,7 @@ func (s *Store) SaveRunUsage(ctx context.Context, wid string, run relay.Run, eve
 		}
 	}
 	if sequence >= previousSequence && (!isTerminal(previousStatus) || previousStatus == string(run.Status)) {
-		_, err = tx.Exec(ctx, `UPDATE run_usage SET status=$3,completed_at=COALESCE($4,completed_at),last_sequence=$5,attempt_count=GREATEST(attempt_count,$6),runtime_id=COALESCE(NULLIF($7,''),runtime_id),provider=COALESCE(NULLIF($8,''),provider),model=COALESCE(NULLIF($9,''),model),checked_at=now(),synced=true WHERE workspace_id=$1 AND relay_run_id=$2`, wid, run.ID, run.Status, run.CompletedAt, sequence, max(run.Attempt.Number, 1), run.Runtime.ID, run.Runtime.Provider, run.Runtime.Model)
+		_, err = tx.Exec(ctx, `UPDATE run_usage SET status=$3,completed_at=COALESCE($4,completed_at),last_sequence=$5,attempt_count=GREATEST(attempt_count,$6),runtime_id=COALESCE(NULLIF($7,''),runtime_id),provider=COALESCE(NULLIF($8,''),provider),model=COALESCE(NULLIF($9,''),model),started_at=COALESCE($10,started_at),checked_at=now(),synced=true WHERE workspace_id=$1 AND relay_run_id=$2`, wid, run.ID, run.Status, run.CompletedAt, sequence, max(run.Attempt.Number, 1), run.Runtime.ID, run.Runtime.Provider, run.Runtime.Model, run.StartedAt)
 		if err != nil {
 			return err
 		}

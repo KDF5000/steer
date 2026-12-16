@@ -145,7 +145,10 @@ function formatSharedDate(value: string) {
 }
 
 function sharedResponseStatus(message: SharedConversation['messages'][number]) {
-  const elapsed = formatElapsed(message.createdAt, message.updatedAt);
+  const elapsed = formatElapsed(
+    message.runStartedAt || message.createdAt,
+    message.runCompletedAt,
+  );
   if (!message.status) return elapsed ? `Completed in ${elapsed}` : 'Completed';
   if (message.status === 'failed')
     return elapsed ? `Failed after ${elapsed}` : 'Failed';
@@ -158,7 +161,12 @@ function formatElapsed(start?: string, end?: string) {
   if (!start || !end) return '';
   const startedAt = new Date(start).getTime();
   const endedAt = new Date(end).getTime();
-  if (!Number.isFinite(startedAt) || !Number.isFinite(endedAt)) return '';
+  if (
+    !Number.isFinite(startedAt) ||
+    !Number.isFinite(endedAt) ||
+    endedAt < startedAt
+  )
+    return '';
   const totalSeconds = Math.max(1, Math.round((endedAt - startedAt) / 1000));
   if (totalSeconds < 60) return `${totalSeconds}s`;
   const minutes = Math.floor(totalSeconds / 60);

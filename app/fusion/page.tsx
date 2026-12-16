@@ -632,7 +632,7 @@ const ResponseStatus = memo(function ResponseStatus({
   return (
     <span aria-live={terminal ? undefined : 'polite'}>
       {!terminal && message.approvals?.length
-        ? `${t(autoApprove ? 'Approving automatically' : 'Waiting for approval')} · ${formatElapsed(message.createdAt, undefined, now)}`
+        ? `${t(autoApprove ? 'Approving automatically' : 'Waiting for approval')} · ${formatElapsed(message.runStartedAt || message.createdAt, undefined, now) || 'a moment'}`
         : responseStatusLabel(message, now)}
     </span>
   );
@@ -672,7 +672,9 @@ const DelegationProgress = memo(function DelegationProgress({
       </span>
       <span aria-live="polite">{t(status)}</span>
       <span className="ws-delegation-elapsed">
-        · {formatElapsed(message.createdAt, undefined, now)}
+        ·{' '}
+        {formatElapsed(message.runStartedAt || message.createdAt, undefined, now) ||
+          'a moment'}
       </span>
       <ArrowUpRight className="ws-delegation-view" aria-hidden="true" />
     </button>
@@ -1581,7 +1583,10 @@ export default function Fusion() {
                       activity: runActivity(result.events),
                       approvals: pendingRunApprovals(result.events),
                       error: result.error || undefined,
-                      createdAt: result.run.started_at || message.createdAt,
+                      runStartedAt:
+                        result.run.started_at || message.runStartedAt,
+                      runCompletedAt:
+                        result.run.completed_at || message.runCompletedAt,
                       updatedAt:
                         result.run.completed_at ||
                         (terminal
@@ -1651,8 +1656,9 @@ export default function Fusion() {
                   result.events,
                   result.run.status === 'succeeded' || Boolean(finalDraft),
                 ),
-                createdAt:
-                  result.run.started_at || message.createdAt || undefined,
+                runStartedAt: result.run.started_at || message.runStartedAt,
+                runCompletedAt:
+                  result.run.completed_at || message.runCompletedAt,
                 updatedAt:
                   result.run.completed_at ||
                   (isTerminalStatus(result.run.status)
@@ -1930,6 +1936,8 @@ export default function Fusion() {
             data.session.executionRuntimeId,
           ),
           createdAt: message.createdAt,
+          runStartedAt: message.runStartedAt,
+          runCompletedAt: message.runCompletedAt,
           updatedAt: message.updatedAt,
           attachments: message.attachments?.map((attachment) => ({
             ...attachment,
@@ -2020,6 +2028,8 @@ export default function Fusion() {
               runId: message.relayRunId || undefined,
               context: message.context,
               createdAt: message.createdAt,
+              runStartedAt: message.runStartedAt || known?.runStartedAt,
+              runCompletedAt: message.runCompletedAt || known?.runCompletedAt,
               updatedAt: message.updatedAt,
               attachments: message.attachments?.map((attachment) => ({
                 ...attachment,
@@ -4722,7 +4732,9 @@ function ChatView({
   const [historicalRuns, setHistoricalRuns] = useState<
     Record<
       string,
-      Pick<ChatMessage, 'activityLog' | 'changes'> | 'loading' | 'failed'
+      | Pick<ChatMessage, 'activityLog' | 'changes' | 'runStartedAt' | 'runCompletedAt'>
+      | 'loading'
+      | 'failed'
     >
   >({});
   const requestedHistoricalRuns = useRef(new Set<string>());
@@ -4747,6 +4759,8 @@ function ChatView({
             result.run.status === 'succeeded',
           ),
           changes: runFileChanges(result.events),
+          runStartedAt: result.run.started_at || message.runStartedAt,
+          runCompletedAt: result.run.completed_at || message.runCompletedAt,
         };
         setHistoricalRuns((current) => ({ ...current, [runId]: details }));
       })
@@ -5362,6 +5376,7 @@ function ChatView({
                   const messageKey = message.id || `${message.role}-${index}`;
                   const previousPrompt = previousPrompts[index];
                   const terminal = isTerminalStatus(message.status);
+                  const messageTime = message.runCompletedAt || message.createdAt;
                   const delegatedElsewhere = Boolean(
                     message.context?.delegationSessionId &&
                     message.context.delegationSessionId !== sessionId,
@@ -5917,19 +5932,13 @@ function ChatView({
                                   <Share2 aria-hidden="true" />
                                 )}
                               </button>
-                              {(message.updatedAt || message.createdAt) && (
+                              {messageTime && (
                                 <time
                                   className="ws-chat-message-time"
-                                  dateTime={
-                                    message.updatedAt || message.createdAt
-                                  }
-                                  title={formatDate(
-                                    message.updatedAt || message.createdAt,
-                                  )}
+                                  dateTime={messageTime}
+                                  title={formatDate(messageTime)}
                                 >
-                                  {formatMessageTime(
-                                    message.updatedAt || message.createdAt,
-                                  )}
+                                  {formatMessageTime(messageTime)}
                                 </time>
                               )}
                             </div>
@@ -10303,8 +10312,12 @@ function isTerminalStatus(status?: string) {
 function formatElapsed(start?: string, end?: string, now = Date.now()) {
   const startedAt = start ? new Date(start).getTime() : Number.NaN;
   const endedAt = end ? new Date(end).getTime() : now;
-  if (!Number.isFinite(startedAt) || !Number.isFinite(endedAt))
-    return 'a moment';
+  if (
+    !Number.isFinite(startedAt) ||
+    !Number.isFinite(endedAt) ||
+    endedAt < startedAt
+  )
+    return '';
   const totalSeconds = Math.max(1, Math.round((endedAt - startedAt) / 1000));
   if (totalSeconds < 60) return `${totalSeconds}s`;
   const minutes = Math.floor(totalSeconds / 60);
@@ -10317,16 +10330,18 @@ function formatElapsed(start?: string, end?: string, now = Date.now()) {
 
 function responseStatusLabel(message: ChatMessage, now: number) {
   const terminal = isTerminalStatus(message.status);
-  const elapsed = formatElapsed(
-    message.createdAt,
-    terminal ? message.updatedAt : undefined,
-    now,
-  );
+  const start = message.runStartedAt || message.createdAt;
+  const elapsed = terminal
+    ? message.runCompletedAt && formatElapsed(start, message.runCompletedAt)
+    : formatElapsed(start, undefined, now) || 'a moment';
   if (!terminal && message.approvals?.length)
     return `Waiting for approval · ${elapsed}`;
-  if (message.status === 'succeeded') return `Completed in ${elapsed}`;
-  if (message.status === 'failed') return `Failed after ${elapsed}`;
-  if (message.status === 'cancelled') return `Stopped after ${elapsed}`;
+  if (message.status === 'succeeded')
+    return elapsed ? `Completed in ${elapsed}` : 'Completed';
+  if (message.status === 'failed')
+    return elapsed ? `Failed after ${elapsed}` : 'Failed';
+  if (message.status === 'cancelled')
+    return elapsed ? `Stopped after ${elapsed}` : 'Stopped';
   return `Working for ${elapsed}`;
 }
 

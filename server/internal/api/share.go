@@ -12,11 +12,13 @@ import (
 )
 
 type sharedMessage struct {
-	Role      string    `json:"role"`
-	Content   string    `json:"content"`
-	Status    string    `json:"status,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	RunStartedAt   *time.Time `json:"runStartedAt,omitempty"`
+	RunCompletedAt *time.Time `json:"runCompletedAt,omitempty"`
+	Role           string     `json:"role"`
+	Content        string     `json:"content"`
+	Status         string     `json:"status,omitempty"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	UpdatedAt      time.Time  `json:"updatedAt"`
 }
 
 type sharedConversationSnapshot struct {
@@ -81,11 +83,13 @@ func shareableMessages(messages []store.Message) []sharedMessage {
 			continue
 		}
 		result = append(result, sharedMessage{
-			Role:      message.Role,
-			Content:   message.Content,
-			Status:    message.Status,
-			CreatedAt: message.CreatedAt,
-			UpdatedAt: message.UpdatedAt,
+			Role:           message.Role,
+			Content:        message.Content,
+			Status:         message.Status,
+			CreatedAt:      message.CreatedAt,
+			UpdatedAt:      message.UpdatedAt,
+			RunStartedAt:   message.RunStartedAt,
+			RunCompletedAt: message.RunCompletedAt,
 		})
 	}
 	return result

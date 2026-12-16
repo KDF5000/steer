@@ -649,6 +649,8 @@ export type ChatMessageRecord = {
   status: string;
   relayRunId: string | null;
   error: string | null;
+  runStartedAt?: string;
+  runCompletedAt?: string;
   createdAt: string;
   updatedAt: string;
   attachments?: Array<{
@@ -670,6 +672,8 @@ export type SharedConversation = {
     content: string;
     status?: string;
     createdAt: string;
+    runStartedAt?: string;
+    runCompletedAt?: string;
     updatedAt?: string;
   }>;
   createdAt: string;

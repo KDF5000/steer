@@ -76,6 +76,8 @@ export type ChatMessage = {
   status?: string;
   runId?: string;
   error?: string;
+  runStartedAt?: string;
+  runCompletedAt?: string;
   createdAt?: string;
   updatedAt?: string;
   activity?: string;
