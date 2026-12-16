@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -52,6 +53,97 @@ func TestVerificationOnlyDispatchesTotalRunTime(t *testing.T) {
 	prompt := buildVerificationPrompt(store.VerificationSuite{}, store.VerificationRun{SoakSec: 120}, req)
 	if strings.Contains(prompt, "durationSec") || !strings.Contains(prompt, "End based on completed actions") {
 		t.Fatal("prompt must delegate case lifetimes using the total window")
+	}
+}
+
+func TestVerificationPromptPreservesBoundedSkillReport(t *testing.T) {
+	prompt := buildVerificationPrompt(store.VerificationSuite{}, store.VerificationRun{}, triggerVerificationRunPayload{})
+	for _, required := range []string{
+		"deterministic report exporter",
+		"do not reconstruct it",
+		"do not replace its bounded execution summary with the full execution_result.json",
+		"at most 2097152 bytes",
+	} {
+		if !strings.Contains(prompt, required) {
+			t.Fatalf("missing bounded report instruction %q", required)
+		}
+	}
+	if strings.Contains(prompt, "Copy execution_result.json") || strings.Contains(prompt, `"execution": <execution_result.json`) {
+		t.Fatal("prompt still requires the raw execution result in the control-plane envelope")
+	}
+}
+
+func TestVerificationTriageRequiresCausalEvidenceAndLogReferences(t *testing.T) {
+	run := store.VerificationRun{
+		ID:            "vrun-forceopen",
+		Status:        "failed",
+		ErrorMessage:  "ForceOpen status=-6",
+		ArtifactsDir:  "/tmp/verification/run",
+		LogTail:       "request failed",
+		ExecutionJSON: jsonRaw(`{"cases":[{"case_id":"drive_empty_blob_long_open","status":"failed"}]}`),
+		VerdictJSON:   jsonRaw(`{"status":"fail","failed_checks":["case_failures"]}`),
+	}
+	prompt := buildVerificationTriagePrompt(store.VerificationSuite{Name: "meta"}, run)
+	for _, required := range []string{
+		"error code is the symptom",
+		"Do not stop at restating the failed Case",
+		"diagnosis_status",
+		"failure_mechanism",
+		"log_references",
+		"artifact_name",
+		"ForceOpen status=-6",
+		"drive_empty_blob_long_open",
+	} {
+		if !strings.Contains(prompt, required) {
+			t.Fatalf("missing deep triage instruction or context %q", required)
+		}
+	}
+}
+
+func TestVerificationTriageBoundsLargeExecutionContext(t *testing.T) {
+	cases := make([]map[string]any, 0, 300)
+	for index := 0; index < 300; index++ {
+		status := "passed"
+		errorMessage := ""
+		if index == 17 {
+			status = "failed"
+			errorMessage = "first causal failure: append status=-6"
+		}
+		cases = append(cases, map[string]any{
+			"id":            fmt.Sprintf("case-%03d@sdk", index),
+			"case_id":       fmt.Sprintf("case-%03d", index),
+			"status":        status,
+			"error_message": errorMessage,
+			"verbose_trace": strings.Repeat("case-detail-", 800),
+		})
+	}
+	execution, err := json.Marshal(map[string]any{
+		"schema_version": "execution.v1",
+		"failed_cases":   1,
+		"cases":          cases,
+		"test_protocol":  map[string]any{"matrix": strings.Repeat("protocol-detail-", 70000)},
+		"meta_rpc":       map[string]any{"details": strings.Repeat("rpc-detail-", 40000)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := buildVerificationTriagePrompt(store.VerificationSuite{Name: "meta"}, store.VerificationRun{
+		ID:            "vrun-large",
+		Status:        "failed",
+		ErrorMessage:  "Failed oracle checks: failed_cases",
+		ExecutionJSON: execution,
+		VerdictJSON:   jsonRaw(`{"status":"fail","failed_checks":["failed_cases"]}`),
+	})
+	if got := len([]rune(prompt)); got >= 1048576 {
+		t.Fatalf("triage prompt still exceeds Relay limit: %d characters", got)
+	}
+	for _, required := range []string{"first causal failure", "case-017", "omitted_sections", "test_protocol", "meta_rpc", "artifact_note"} {
+		if !strings.Contains(prompt, required) {
+			t.Fatalf("bounded triage prompt lost %q", required)
+		}
+	}
+	if strings.Contains(prompt, strings.Repeat("protocol-detail-", 100)) || strings.Contains(prompt, strings.Repeat("case-detail-", 100)) {
+		t.Fatal("bounded triage prompt retained verbose execution payloads")
 	}
 }
 
@@ -120,6 +212,10 @@ func TestAutonomousDefaultDelegatesPlanToSkill(t *testing.T) {
 		}
 		if payload["requiresDiffCoverage"] != true {
 			t.Fatal("missing diff coverage requirement")
+		}
+		policy := payload["verificationPolicy"].(map[string]interface{})
+		if policy["automaticChangeRequests"] != false || policy["failureAction"] != "diagnose_and_recommend" {
+			t.Fatal("automatic publication should remain disabled")
 		}
 	}
 }

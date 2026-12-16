@@ -16,9 +16,30 @@ Steer 只管理任务和报告，Relay 上的 Agent 获取验证资产并驱动�
 
 - 套件选择附加 Skill，可以立即预览其声明。包根目录与 `SKILL.md` 同级放声明，文件须为文本 JSON。
 - 配置验证仓 Git URL 时，执行节点取得 Profile 指定资产 ref 或远端默认分支；仓库资产优先，附加 Skill 只补充能力。
+- 日常验证默认不设置 `verification_asset_ref`：每轮新运行开始时 fetch 远端默认分支（通常为 main），将最新 SHA 记录为本轮资产版本，不复用缓存分支作为最新版。
+- 同一轮的执行、续派与恢复沿用开始时记录的 SHA 和已准备源码。`verification_asset_ref` 仅用于明确要求固定版本的复现或对照，不是日常验证的必填配置。
 - 控制面不 clone 仓库。仅配置 Git URL 时，在首次回传前显示尚未读取声明，不伪造能力。当前配置预览不是仓库最新版本的证明。
 - 每轮报告包含完整 manifest 快照和 `asset_revision`。必须标明实际测试的 commit；有生成代码时还需保留内容哈希、构建证据和对应产物。不能只用基础 commit 冒充修改后的测试资产。
-- Agent 根据 diff 补齐缺口，在同一轮执行，更新目录后提交验证仓 MR。MR 合并由仓库流程决定，平台不自动合并。
+- Agent 根据 diff 补齐缺口，在同一轮执行，保存源码、目录文档及执行证据；当前不自动提交 MR。
+
+## 当前失败处理与资产保留
+
+测试发现问题后保留原始失败、已授权动作及恢复记录，Agent 排查原因并给出证据、
+具体修复建议和建议的复测方法。当前不自动修改被测代码、推送分支、创建 MR/PR，
+也不自动启动修复、Review 和复测循环；用户另行明确要求时再执行对应操作。
+既有 MR 的核验和关联展示继续支持。
+
+补测仍需在本轮完成实际执行。执行通过后，工具将准确源码、Case 文档、有效性及
+运行证据打包为 Relay data 产物，回传
+`test_assets={status:retained,artifact_name,sha256,base_commit,generated_cases}`。
+SHA256 标识实际源码与证据快照，base_commit 只标识基础版本，不冒充修改后提交。
+MR 不作为本轮验收前提；缺少必要源码/证据、实际执行失败仍不能 PASS。
+历史或人工提交的 `status:submitted,commit,mr_url` 继续兼容。
+
+任务下发的 `verificationPolicy.automaticChangeRequests=false` 和
+`failureAction=diagnose_and_recommend` 适用于日常运行和排障；旧版 Skill 的自动发布
+步骤须切换为仅保留产物，确定性测试和判定规则保持不变。
+自动 MR、自动 Review、自动复测列入[长期待办](roadmap.md)，当前未启用。
 
 ## 能力声明
 
@@ -148,3 +169,25 @@ Use scoped process identity and explicit diagnosis-backed recovery/retirement.
 
 This schema carries observations, not proof of a particular product version's
 uptime. Version evidence and correctness oracles remain the Skill's responsibility.
+
+## 关联 MR / PR
+
+外层 `verification_report.json` 可回传 `change_requests` 数组。平台将它保存到
+`executionJson.change_requests`，保留代码修复、用例补充和验证框架修复的关联信息。
+仅在本轮经授权创建 MR/PR，或关联确实用于解释本轮新变化/失败时回传。
+普通通过的重复回归没有此类工作时回传空数组，不因目标版本或测试资产来源于旧 MR
+而每轮重复查询、登记。目标提交和资产 SHA 已记录版本来源。
+旧版 exporter 也可单独声明 `change_requests.json` data 产物（内容为相同的数组），
+平台将其与报告中的关联记录合并；无需改写确定性报告或重新运行测试。
+
+每条记录包含 `url`（已核对的 HTTPS URL）、可选的 `title`、`repository`、`commit`、
+`branch`、`status` 和 `recorded_at`。`kind` 为 `code_fix`、`test_case`、
+`verification_fix` 或 `other`；`relation` 为 `created`（本轮创建）、
+`validated`（本轮验证的提交）或 `reference`（相关参考）。
+对于 `validated`，commit 指本轮实际验证的精确版本；status 是记录时快照。
+不要从分支名猜测 URL，也不要把运行之前已有的 MR 标成本轮创建。
+运行详情主区域仅展示 `created`；`validated` 和 `reference` 放在“执行过程”中的
+“版本来源与参考”折叠区。历史报告保留原关联和状态快照，展示调整不删除证据。
+
+关联记录不改变 Oracle 判定或游标。代码修复 MR 不能替代生成用例所需的源码与
+执行证据。旧版补测资产 MR 继续兼容展示；产物刷新保留此前关联记录。

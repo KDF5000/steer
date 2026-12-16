@@ -63,7 +63,7 @@ func TestGeneratedTestMRCannotOverrideMissingExecution(t *testing.T) {
 	report := verificationReport{Status: "passed", Execution: execution, Verdict: jsonRaw(`{"status":"pass","advance_cursor":true}`)}
 	run := store.VerificationRun{Stage: "auto"}
 	applyVerificationReport(&run, report)
-	if run.Status != "failed" || run.AdvanceCursor || !strings.Contains(run.ErrorMessage, "MR") {
+	if run.Status != "failed" || run.AdvanceCursor || !strings.Contains(run.ErrorMessage, "hashed artifact") {
 		t.Fatalf("unretained tests passed: %+v", run)
 	}
 	report.TestAssets = jsonRaw(`{"status":"submitted","commit":"tested","mr_url":"https://code.byted.org/test/mr/1"}`)
@@ -79,10 +79,32 @@ func TestGeneratedTestMRCannotOverrideMissingExecution(t *testing.T) {
 	}
 }
 
+func TestRetainedTestAssetsNeedNoMRButStillRequireOracle(t *testing.T) {
+	execution := jsonRaw(`{"verification_plan":{"generated_cases":[{"id":"new_case"}]},"autonomous_coverage":{"status":"pass"}}`)
+	assets, _ := json.Marshal(map[string]string{"status": "retained", "artifact_name": "test-assets.tar.gz", "sha256": strings.Repeat("a", 64)})
+	report := verificationReport{Status: "passed", Execution: execution, TestAssets: assets, Verdict: jsonRaw(`{"status":"pass","advance_cursor":true}`)}
+	run := store.VerificationRun{Stage: "auto"}
+	applyVerificationReport(&run, report)
+	if run.Status != "passed" || !run.AdvanceCursor {
+		t.Fatalf("retained test assets unexpectedly require an MR: %+v", run)
+	}
+	for _, invalid := range []string{`{"status":"retained","artifact_name":"tests.tar.gz"}`, `{"status":"retained","sha256":"short"}`} {
+		report.TestAssets = jsonRaw(invalid)
+		if verificationTestAssetsError(report) == "" {
+			t.Fatal("accepted missing retention evidence")
+		}
+	}
+	report.TestAssets, report.Verdict = assets, nil
+	applyVerificationReport(&run, report)
+	if run.Status != "failed" || run.AdvanceCursor {
+		t.Fatal("a retained bundle substituted for deterministic execution")
+	}
+}
+
 func TestPreparationPromptPreservesOriginalRun(t *testing.T) {
 	feedback := verificationReport{Preparation: &verificationPreparation{Error: "missing gap", Plan: json.RawMessage(`{"head_sha":"pinned"}`)}}
 	prompt := buildVerificationPreparationPrompt(store.VerificationRun{ID: "original"}, feedback, 2)
-	for _, required := range []string{"SAME conversation", "2/3", "pinned", "EVERY required gap", "positive/negative", "MR", "never replay"} {
+	for _, required := range []string{"SAME conversation", "2/3", "pinned", "EVERY required gap", "positive/negative", "status:retained", "Do not push or create an MR automatically", "never replay"} {
 		if !strings.Contains(prompt, required) {
 			t.Fatal("missing continuation requirement: " + required)
 		}

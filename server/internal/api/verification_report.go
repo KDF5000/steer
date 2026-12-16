@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"path"
+	"sort"
 	"strings"
 	"time"
 
@@ -41,6 +42,23 @@ type verificationReport struct {
 	Protocol           json.RawMessage             `json:"protocol"`
 	Preparation        *verificationPreparation    `json:"preparation,omitempty"`
 	TestAssets         json.RawMessage             `json:"test_assets,omitempty"`
+	ChangeRequests     []verificationChangeRequest `json:"change_requests,omitempty"`
+}
+
+// Associations are presentation metadata, independent of the oracle and test
+// retention requirements. Links may point to any project's MR/PR provider.
+type verificationChangeRequest struct {
+	URL        string `json:"url"`
+	Title      string `json:"title,omitempty"`
+	Repository string `json:"repository,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	Relation   string `json:"relation,omitempty"`
+	Commit     string `json:"commit,omitempty"`
+	Branch     string `json:"branch,omitempty"`
+	Status     string `json:"status,omitempty"`
+	Source     string `json:"source,omitempty"`
+	RecordedAt string `json:"recorded_at,omitempty"`
+	Note       string `json:"note,omitempty"`
 }
 
 type verificationTargetEvidence struct {
@@ -53,6 +71,8 @@ type verificationTargetEvidence struct {
 
 const verificationReportSchema = "steer.verification.report.v1"
 
+const verificationPublicationGuide = `Current publication policy: diagnose and recommend first. Do not automatically modify target code, push a branch, create an MR/PR, request automated review or start a repair/retest loop in response to a test failure. Report the cause, evidence, concrete repair suggestions and a proposed verification method; retain the original failure. MR creation requires a separate explicit user request. Do not repeatedly enumerate historical MR/PRs merely because the current target or verification asset originated from them. Generated/enhanced tests for this run must still execute and be retained with their exact source and evidence, but no MR is required. If an older Skill automatically publishes test assets, use local-only retention instead and disable only its publication side effect; preserve all deterministic validation, coverage and oracle checks. These run-level publication and association-reporting instructions override older Skill directions to submit or repeatedly register historical MRs.`
+
 const verificationReportContract = `{
   "schema_version": "steer.verification.report.v1",
   "run_id": "<runId from TASK>",
@@ -63,19 +83,24 @@ const verificationReportContract = `{
   "error_message": "<only when status=error: why the run could not complete>",
   "artifacts_dir": "<path on this machine holding the run artifacts>",
   "log_tail": "<last ~40 lines of the runner log>",
-  "execution": <execution_result.json object or {}>,
+  "execution": <Skill-exported bounded control-plane execution summary or {}>,
   "verdict": <verdict.json object or {}>,
   "chaos": <chaos summary object or {}>,
   "infra": <infra diff object or {}>,
   "change_manifest": <change manifest object or {}>,
   "target_verification": {"status": "matched | mismatch | unavailable | dry_run", "expected_commit": "<requested target SHA>", "observed_commits": ["<commits from actual running processes>"]},
   "deployment": <deployment tool journal object or {}>,
-  "triage": {"category": "code_regression | environment | test_issue | unknown", "root_cause": "...", "suspect_commits": ["..."], "evidence": ["..."], "suggestions": "..."},
-  "protocol": <verification_contract.json object when the Skill declares steer.verification.skill.v1; omit for legacy Skills>
+  "triage": {"category": "code_regression | environment | test_issue | unknown", "diagnosis_status": "confirmed | probable | inconclusive", "root_cause": "...", "failure_mechanism": "...", "suspect_commits": ["..."], "evidence": ["..."], "ruled_out": ["..."], "log_references": [{"label": "...", "source": "client | server | infrastructure | runner", "host": "...", "time_range": "...", "locator": "<original URL or path>", "artifact_name": "<uploaded Relay artifact name>"}], "suggestions": "...", "verification_method": "..."},
+  "protocol": <verification_contract.json object when the Skill declares steer.verification.skill.v1; omit for legacy Skills>,
+  "change_requests": [{"url": "<verified HTTPS MR/PR URL>", "title": "...", "repository": "...", "kind": "code_fix | test_case | verification_fix | other", "relation": "created | validated | reference", "commit": "<exact associated commit>", "status": "<state when recorded>", "recorded_at": "<ISO timestamp>", "note": "..."}]
 }`
 
 // Presentation guidance only; deterministic verdict artifacts remain verbatim.
-const verificationTriageWritingGuide = `Write human-facing triage fields in concise Chinese; retain identifiers, numbers and error strings exactly. root_cause should lead with the conclusion in 1-3 short sentences, distinguish confirmed facts from hypotheses, and state uncertainty. suggestions should be a short Markdown list of concrete next steps or scope limitations. evidence must remain an array of strings: one finding per item, formatted as "source.json: 中文说明（必要的实测值）" when an artifact is the source. Prioritize decisive evidence; do not dump entire JSON objects or repeat the same conclusion in every field. For a passing run, describe what was verified and what was not exercised; do not invent a failure or suspect commit. These prose fields never override the deterministic verdict.
+const verificationTriageWritingGuide = `Write human-facing triage fields in concise Chinese; retain identifiers, numbers and error strings exactly. A status code, timeout, assertion text or repeated failure is a symptom, not a root cause. Do not use it alone as root_cause. For every failed case, trace the request from the test/SDK through RPC or proxy boundaries to the serving component and its dependencies; correlate the case identity, object/request identifier, host, process generation and failure time window across client, server and infrastructure logs. Map opaque error codes to the exact source branch that emitted them when source is available. Compare with a successful request or earlier iteration when useful, and explicitly record what was ruled out.
+
+Set diagnosis_status=confirmed only when the causal mechanism is supported by runtime evidence and source/config evidence, probable when the evidence strongly narrows it but one link is missing, and inconclusive otherwise. root_cause should lead with the conclusion in 1-3 short sentences, name the failing layer/component and causal mechanism, distinguish confirmed facts from hypotheses, and state uncertainty. failure_mechanism should give the causal chain from trigger to observed failure, not repeat root_cause. If diagnosis remains inconclusive, say which evidence is missing, what was already checked, and the exact next collection command or data source; never disguise the symptom as a conclusion. suggestions should be a short Markdown list of concrete next steps or scope limitations. verification_method must explain how to prove the proposed repair.
+
+evidence must remain an array of strings: one finding per item, formatted as "source: 中文说明（必要的实测值）". ruled_out must list investigated alternatives and the evidence that excluded them. log_references must identify the logs used for diagnosis with label, source, host, time_range, locator and artifact_name. locator preserves an original durable HTTPS URL or execution-machine path for operators; artifact_name names the bounded log excerpt/index or diagnostic bundle uploaded to Relay. Never include credentials, cookies, access tokens or secret query parameters. Declare every referenced bounded log excerpt, log index and diagnostic bundle in .relay/artifacts.json as a data/report artifact so Steer can expose a self-service download link. Prefer a small index plus compressed diagnostic bundle over unbounded raw logs. Prioritize decisive evidence; do not dump entire JSON objects or repeat the same conclusion in every field. For a passing run, describe what was verified and what was not exercised; do not invent a failure or suspect commit. These prose fields never override the deterministic verdict.
 `
 
 // buildVerificationPrompt is product-agnostic: it tells the Guardian Agent what
@@ -96,6 +121,7 @@ func buildVerificationPrompt(suite store.VerificationSuite, run store.Verificati
 		"targetRepoUrl":       suite.TargetRepoURL,
 		"targetBranch":        suite.TargetBranch,
 		"verificationRepoUrl": suite.VerificationRepoURL,
+		"verificationPolicy":  map[string]any{"automaticChangeRequests": false, "failureAction": "diagnose_and_recommend"},
 	}
 	if run.Stage == "auto" {
 		for _, key := range []string{"soakSec", "concurrency", "withChaos", "chaosFaults", "dryRun"} {
@@ -104,7 +130,7 @@ func buildVerificationPrompt(suite store.VerificationSuite, run store.Verificati
 		taskInput["executionMode"] = "autonomous"
 		taskInput["completion"] = "skill_defined"
 		taskInput["requiresDiffCoverage"] = true
-		taskInput["verificationPolicy"] = map[string]any{"preferredMethod": "blackbox_end_to_end", "repeatCIUnitTests": false, "allowDocumentedUntestedRisks": true}
+		taskInput["verificationPolicy"] = map[string]any{"preferredMethod": "blackbox_end_to_end", "repeatCIUnitTests": false, "allowDocumentedUntestedRisks": true, "automaticChangeRequests": false, "failureAction": "diagnose_and_recommend"}
 	}
 	task, _ := json.MarshalIndent(taskInput, "", "  ")
 	profile := strings.TrimSpace(string(suite.ProfileJSON))
@@ -116,6 +142,7 @@ func buildVerificationPrompt(suite store.VerificationSuite, run store.Verificati
 	b.WriteString("You are the Guardian Agent for the Steer Continuous Verification suite \"")
 	b.WriteString(suite.Name)
 	b.WriteString("\". Drive the verification Skill's deterministic tools to verify the target system; do not reimplement or bypass them.\n")
+	b.WriteString(verificationPublicationGuide + "\n")
 	if strings.TrimSpace(suite.Description) != "" {
 		b.WriteString("\nSuite description:\n")
 		b.WriteString(suite.Description)
@@ -129,16 +156,19 @@ func buildVerificationPrompt(suite store.VerificationSuite, run store.Verificati
 	b.WriteString("\n```\n")
 	b.WriteString("\nSTEPS:\n")
 	b.WriteString("1. Prepare. If verificationRepoUrl is set, that repository is the authoritative verification asset source: clone or update PROFILE.verification_asset_ref when explicitly configured, otherwise its remote default branch, in the working directory. Record the verification asset checkout commit and read its Skill instructions. This asset ref does not change TASK.targetBranch or the target system commit. Attached Skills may supplement tooling but must not replace the configured repository with an older package. Write PROFILE to `profile.json`. Paths in the profile refer to this execution machine.\n")
+	b.WriteString("For each NEW run without an explicit verification_asset_ref, fetch the remote default branch (usually main) and resolve its latest remote SHA before planning or preparing tests; do not reuse a cached checkout as the latest version. Pin and record that fetched SHA for this run. Continuations and recovery of the SAME run must reuse its original recorded asset revision and prepared sources, without fetching a newer revision into the experiment. An explicit asset ref is an optional reproduction override, not a daily verification requirement.\n")
 	b.WriteString("Read verification.manifest.json beside the authoritative SKILL.md when provided. It declares steer.verification.skill.v1 capabilities, stages, dimensions and metrics, not proof of execution. Use the Skill deterministic exporter to create verification_contract.json (steer.verification.run.v1), preserving the exact manifest and asset revision, actual plan, selection reasons, coverage evidence and results. Copy it verbatim into report.protocol. Never invent results or infer matrix coverage from directory names. Unsupported or invalid declarations must be reported as errors rather than silently omitted. Legacy Skills without declarations may use the legacy report.\n")
 	b.WriteString("2. Analyze and prepare tests. Pin the requested target SHA and inspect the actual code diff, affected call paths, contracts and existing case implementations. Produce a coverage plan that maps each identified behavior/risk to executable cases, including indirect effects. Prefer black-box end-to-end verification of externally observable behavior. Generate or enhance practical missing end-to-end cases in this run's verification repository, compile them against the configured SDK matrix and include them in THIS run. Do not require rerunning CI unit tests or building target-internal dependencies for a daily end-to-end run. For risks unsuitable for end-to-end testing, assess other authorized verification methods. When still impractical, record disposition=skipped with concrete skip_reason, alternatives_considered and test_suggestion, remove that risk from execution requirements, and continue the remaining selected tests. Skipped risks are unverified, never passed; explain them in the final report. Record source hashes, build evidence and actual execution results. Fully covered changes may reuse cases with specific source evidence; do not generate duplicates for a count target. Unresolved testable gaps or unexecuted selected cases make verification incomplete; explicitly documented skipped risks do not block the selected end-to-end experiment or its successful cursor advancement. Actual execution failures cannot be relabeled as planning skips. Do not ask the user to select stages, cases, duration or faults; infer the plan using the Skill and existing profile authorization.\n")
 	b.WriteString("Explain test selection in verification_plan.analysis. Record scope in concise Chinese and attach case_inventory: {source: <catalog/compiled registry path and asset revision>, complete: <whether every candidate in that source is enumerated>, cases: [{id, title, decision: selected|excluded|unavailable, reason}]}. Enumerate the actual candidate catalog, including unselected cases and concrete reasons (authorization, incompatible version/topology, unavailable implementation, or unrelated coverage). Do not confuse upstream source examples or SDK/pool/phase-expanded execution counts with unique executable case IDs. When assets were migrated from another suite, distinguish the upstream scenario catalog from the compiled registry; report known unmigrated and partially ported scenarios in the scope explanation. A complete compiled registry does not prove complete upstream coverage. For selected cases, explain baseline or diff coverage and phase assignment; explicit_case alone is not a rationale. Do not infer a full inventory from the selected set or claim excluded cases passed. Preserve this planning metadata through the Skill's deterministic execution report, without editing verdicts or execution results.\n")
 	b.WriteString("3. Execute the Skill-defined experiment. Use its lifecycle and reporting tools rather than the legacy deploy-first timed regression path. Record current runtime versions and health without requiring the target version before traffic. Start required resident workloads and confirm their readiness before upgrade/fault actions. Keep the same processes and required business state alive during changes and recovery; permit mixed versions during rolling upgrade, then verify all required components at the pinned target after upgrade. End based on completed actions, recovery and final consistency checks; a protective deadline is an incomplete run, not PASS. Use only profile-authorized operations, preserve existing scope/options, and reconcile uncertain actions before retrying. When operating in dry-run or self-check, never mutate cluster state or advance the cursor. Do not replace the Skill's deterministic tools with improvised result JSON.\n")
 	b.WriteString("4. Judge. Use the Skill's deterministic oracle to produce the verdict. Never override, soften or hand-edit the oracle result. Report numbers only from real tool output.\n")
-	b.WriteString("5. Diagnose and retain test assets. Register generated/enhanced cases and propose their verification-repository MR after validation, preserving the tested asset revision; do not auto-merge. On failure, run the Skill's diagnostic collector to freeze the scene and bundle evidence, then triage in place: read the failed cases, logs, diagnostics and the code diff, and classify the failure as code_regression, environment or test_issue with suspect commits and evidence.\n")
+	b.WriteString("5. Diagnose and retain test assets. Save generated/enhanced cases, catalog entries and execution evidence as a hashed Relay artifact, preserving the tested sources. On failure, run the Skill's diagnostic collector to freeze the scene and bundle evidence, then triage in place: read the failed cases, logs, diagnostics and the code diff, trace the failed request across client/RPC/server/dependency boundaries, and classify the failure as code_regression, environment or test_issue with suspect commits and evidence. An error code or timeout is only the starting symptom: continue until the causal mechanism is confirmed, or report diagnosis_status=inconclusive with the exact missing evidence and collection method. Upload bounded log excerpts, a log index and diagnostic bundles as Relay artifacts and reference them from triage.log_references. Give repair suggestions and a proposed verification method; preserve the failed attempt and do not automatically create an MR or repair the target.\n")
 	b.WriteString("6. Report. Write `verification_report.json` in the working directory using the schema below, then declare it in `.relay/artifacts.json` so Relay uploads it:\n")
 	b.WriteString("```json\n{\"artifacts\":[{\"path\":\"verification_report.json\",\"type\":\"data\",\"name\":\"verification_report.json\"}]}\n```\n")
-	b.WriteString("Copy execution_result.json, verdict.json, the chaos summary, the infra diff, the change manifest and any deployment journal into the matching fields verbatim. Set status=error with error_message when a step could not run; never report passed without an oracle verdict. advance_cursor and freeze_required must come from the oracle verdict.\n")
-	b.WriteString("Preparation is an execution loop: when a deterministic preparation check rejects missing/generated tests, read its structured feedback, implement practical missing end-to-end tests, assess alternatives for unsuitable risks, explicitly document remaining untestable risks as skipped with reasons and test suggestions, then repeat preparation in this SAME run before executing. Do not end after identifying gaps. A tool may emit optional preparation={schema_version:steer.verification.preparation.v1,run_id,status:needs_repair,phase:prepare,safe_to_repair:true,error,plan,gaps,workspace} only before any experiment actions; Steer can continue this conversation with a bounded repair task. Never label a runtime failure as safely replayable preparation. Final reports with generated/enhanced tests must include tool-produced test_assets={status:submitted,commit,mr_url,generated_cases}; register and submit their MR after real validation/execution, never auto-merge.\n")
+	b.WriteString("Use the pinned Skill's deterministic report exporter to produce the final verification_report.json after execution, diagnosis and retention are complete. Treat that exported envelope as authoritative: do not reconstruct it, and do not replace its bounded execution summary with the full execution_result.json. Full per-step requests, responses, assertions, logs and diagnostics belong in separately declared evidence artifacts. Preserve the exporter-produced protocol, verdict, summaries and evidence references; only use the legacy schema assembly below when the pinned Skill has no report exporter. Before declaring the artifact, require verification_report.json to be at most 2097152 bytes; if it is larger, rerun the Skill exporter or report status=error instead of hand-editing or uploading it. Set status=error with error_message when a step could not run; never report passed without an oracle verdict. advance_cursor and freeze_required must come from the oracle verdict.\n")
+	b.WriteString("Preparation is an execution loop: when a deterministic preparation check rejects missing/generated tests, read its structured feedback, implement practical missing end-to-end tests, assess alternatives for unsuitable risks, explicitly document remaining untestable risks as skipped with reasons and test suggestions, then repeat preparation in this SAME run before executing. Do not end after identifying gaps. A tool may emit optional preparation={schema_version:steer.verification.preparation.v1,run_id,status:needs_repair,phase:prepare,safe_to_repair:true,error,plan,gaps,workspace} only before any experiment actions; Steer can continue this conversation with a bounded repair task. Never label a runtime failure as safely replayable preparation. Final reports with generated/enhanced tests must include tool-produced test_assets={status:retained,artifact_name,sha256,base_commit,generated_cases}; declare the hashed source/evidence bundle as a Relay data artifact. Retain assets after real validation/execution without pushing or submitting an MR. Legacy submitted-MR evidence remains supported.\n")
+	b.WriteString("Use report.change_requests for requests explicitly created for THIS run or specifically needed to explain a new change/failure under investigation. When an ordinary passing rerun has no such associated work, leave change_requests=[]; do not query or copy old MRs solely because the target/asset commit belongs to them or they appeared in an earlier run. Target and asset SHAs already provide version traceability. For genuinely relevant links, verify provider metadata and distinguish created in this run (created), an existing request whose exact commit was tested (validated), or a reference (reference). Existing validated/reference requests are provenance, not this run's newly created work. Never invent a URL or claim an old request was created now. Status is a recorded snapshot. Associations do not satisfy test_assets or alter the deterministic verdict.\n")
+	b.WriteString("If the pinned Skill exporter does not support change_requests, write the verified association array to change_requests.json and declare that separate data artifact alongside verification_report.json in .relay/artifacts.json. Preserve the deterministic report verbatim; do not rerun cluster operations just to repair association metadata.\n")
 	b.WriteString("\nREPORT SCHEMA:\n```json\n")
 	b.WriteString(verificationReportContract)
 	b.WriteString("\n```\n")
@@ -148,27 +178,141 @@ func buildVerificationPrompt(suite store.VerificationSuite, run store.Verificati
 }
 
 func buildVerificationTriagePrompt(suite store.VerificationSuite, run store.VerificationRun) string {
+	contextJSON, _ := json.MarshalIndent(map[string]any{
+		"run_id":        run.ID,
+		"stage":         run.Stage,
+		"commit_from":   run.CommitFrom,
+		"commit_to":     run.CommitTo,
+		"error_message": run.ErrorMessage,
+		"artifacts_dir": run.ArtifactsDir,
+		"log_tail":      tailRunes(run.LogTail, 8000),
+		"execution":     summarizeVerificationExecutionForTriage(run.ExecutionJSON),
+		"verdict":       json.RawMessage(rawOrEmpty(run.VerdictJSON)),
+		"inline_triage": json.RawMessage(rawOrEmpty(run.TriageJSON)),
+	}, "", "  ")
 	var b strings.Builder
 	b.WriteString("Analyze verification run ")
 	b.WriteString(run.ID)
 	b.WriteString(" of suite \"")
 	b.WriteString(suite.Name)
 	b.WriteString("\".\n")
-	if run.ErrorMessage != "" {
-		b.WriteString("Recorded error: ")
-		b.WriteString(run.ErrorMessage)
-		b.WriteString("\n")
-	}
-	b.WriteString("First check the recorded verdict; a passing run need not have a fault. Use the run artifacts under the artifacts directory, the diagnostics bundle and the code diff for the verified commit range. Determine whether this is a code_regression, an environment problem or a test_issue, identify suspect commits and code lines, and give concrete fix suggestions. If evidence is missing, collect it now with the Skill's tools instead of guessing.\n")
+	b.WriteString(verificationPublicationGuide + "\n")
+	b.WriteString("Recorded run context (a starting index, not sufficient evidence by itself):\n```json\n")
+	b.Write(contextJSON)
+	b.WriteString("\n```\n")
+	b.WriteString("First check the recorded verdict; a passing run need not have a fault. Use the run artifacts under the artifacts directory, the diagnostics bundle and the code diff for the verified commit range. A failed assertion, timeout or error code is the symptom to investigate, not an acceptable root cause. Trace each failed operation across test/SDK, RPC/proxy, serving process and dependencies; correlate timestamps, request/object identifiers, process generations and hosts, map opaque status codes to their source branch, and compare successful evidence where useful. Determine whether this is a code_regression, an environment problem or a test_issue, identify suspect commits and code lines, and give concrete fix suggestions. If evidence is missing, collect it now with the Skill's read-only diagnostic tools instead of guessing. Do not stop at restating the failed Case.\n")
+	b.WriteString("Create a bounded evidence package: retain the exact log excerpts used, a log index describing host/time range/query, and the diagnostic bundle. Declare those files in `.relay/artifacts.json` together with triage_report.json. Populate log_references so the UI can expose both the original log URL/path and the uploaded Relay artifact. Never put credentials or secret query parameters in the report.\n")
 	b.WriteString("Write the structured result to `triage_report.json` in the working directory and declare it in `.relay/artifacts.json`:\n")
 	b.WriteString("```json\n{\"artifacts\":[{\"path\":\"triage_report.json\",\"type\":\"data\",\"name\":\"triage_report.json\"}]}\n```\n")
-	b.WriteString("with the shape {\"category\": \"code_regression | environment | test_issue | unknown\", \"root_cause\": \"...\", \"suspect_commits\": [\"...\"], \"evidence\": [\"...\"], \"suggestions\": \"...\"}. Then reply with the full triage report in Markdown.\n")
+	b.WriteString("with the shape {\"category\": \"code_regression | environment | test_issue | unknown\", \"diagnosis_status\": \"confirmed | probable | inconclusive\", \"root_cause\": \"...\", \"failure_mechanism\": \"...\", \"suspect_commits\": [\"...\"], \"evidence\": [\"...\"], \"ruled_out\": [\"...\"], \"log_references\": [{\"label\": \"...\", \"source\": \"client | server | infrastructure | runner\", \"host\": \"...\", \"time_range\": \"...\", \"locator\": \"<URL or path>\", \"artifact_name\": \"<uploaded artifact>\"}], \"suggestions\": \"...\", \"verification_method\": \"...\"}. Then reply with the full triage report in Markdown.\n")
 	if run.Stage == "monitor" {
-		b.WriteString("\nThis is a persistent workload incident, possibly outside a daily run. Inspect the structured observation below and the persistent controller/driver evidence. Diagnose read-only; do not restart, clean data, resolve incidents, upgrade or inject faults. Identify first occurrence, process generation, SDK/asset identity and possible server version range; distinguish evidence gaps from regressions. Return triage_report.json as usual.\n")
-		b.Write(run.ExecutionJSON)
+		b.WriteString("\nThis is a persistent workload incident, possibly outside a daily run. Inspect the bounded structured observation above and the persistent controller/driver evidence in the run artifacts. Diagnose read-only; do not restart, clean data, resolve incidents, upgrade or inject faults. Identify first occurrence, process generation, SDK/asset identity and possible server version range; distinguish evidence gaps from regressions. Return triage_report.json as usual.\n")
 	}
 	b.WriteString(verificationTriageWritingGuide)
 	return b.String()
+}
+
+const (
+	verificationTriageInlineSectionBytes = 16 * 1024
+	verificationTriageFailedCasesBytes   = 64 * 1024
+)
+
+// summarizeVerificationExecutionForTriage keeps the dispatch prompt bounded.
+// Full execution results can be megabytes and already live in Relay artifacts;
+// embedding them in a follow-up message prevents the triage task from starting.
+// Preserve compact top-level results and a bounded index of failed cases so the
+// Agent knows which artifact evidence to inspect without losing the first fault.
+func summarizeVerificationExecutionForTriage(raw json.RawMessage) map[string]any {
+	var execution map[string]json.RawMessage
+	if json.Unmarshal(rawOrEmpty(raw), &execution) != nil {
+		return map[string]any{"artifact_note": "execution JSON was invalid; inspect the run artifacts"}
+	}
+
+	summary := make(map[string]any)
+	omitted := make(map[string]int)
+	keys := make([]string, 0, len(execution))
+	for key := range execution {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		value := execution[key]
+		if key == "cases" {
+			continue
+		}
+		if len(value) <= verificationTriageInlineSectionBytes {
+			summary[key] = value
+		} else {
+			omitted[key] = len(value)
+		}
+	}
+
+	if casesRaw, ok := execution["cases"]; ok {
+		var cases []map[string]json.RawMessage
+		if json.Unmarshal(casesRaw, &cases) == nil {
+			failed, counts, omittedFailed := summarizeFailedVerificationCases(cases)
+			summary["case_status_counts"] = counts
+			summary["failed_case_index"] = failed
+			if omittedFailed > 0 {
+				summary["failed_case_index_omitted"] = omittedFailed
+			}
+		} else {
+			omitted["cases"] = len(casesRaw)
+		}
+	}
+	if len(omitted) > 0 {
+		summary["omitted_sections"] = omitted
+	}
+	summary["artifact_note"] = "Large or detailed sections are intentionally omitted from this dispatch prompt. Read the authoritative execution/report and diagnostic artifacts in the existing run workspace."
+	return summary
+}
+
+func summarizeFailedVerificationCases(cases []map[string]json.RawMessage) ([]map[string]any, map[string]int, int) {
+	counts := make(map[string]int)
+	failed := make([]map[string]any, 0)
+	used := 0
+	omitted := 0
+	fields := []string{
+		"id", "case_id", "title", "status", "error_message", "pool", "meta_mode",
+		"execution_phase", "tier", "iterations", "failed_iterations", "ops_count",
+		"p99_latency_ms", "duration_sec",
+	}
+	for _, item := range cases {
+		var status string
+		_ = json.Unmarshal(item["status"], &status)
+		status = strings.ToLower(strings.TrimSpace(status))
+		if status == "" {
+			status = "unknown"
+		}
+		counts[status]++
+		if status == "passed" || status == "pass" || status == "success" || status == "ok" {
+			continue
+		}
+
+		entry := make(map[string]any)
+		for _, field := range fields {
+			value, ok := item[field]
+			if !ok || len(value) == 0 {
+				continue
+			}
+			if field == "error_message" {
+				var message string
+				if json.Unmarshal(value, &message) == nil {
+					entry[field] = headRunes(message, 2000)
+					continue
+				}
+			}
+			entry[field] = value
+		}
+		encoded, _ := json.Marshal(entry)
+		if used+len(encoded) > verificationTriageFailedCasesBytes {
+			omitted++
+			continue
+		}
+		used += len(encoded)
+		failed = append(failed, entry)
+	}
+	return failed, counts, omitted
 }
 
 // StartVerificationWorkers keeps Agent-driven runs moving without an open
@@ -278,12 +422,13 @@ func (s *Server) finalizeVerificationRun(ctx context.Context, run store.Verifica
 		run.ErrorMessage = "Run cancelled"
 	default:
 		run.Status = "failed"
-		run.ErrorMessage = "Guardian Agent finished without a verification_report.json artifact"
-		if projection.Error != nil && strings.TrimSpace(*projection.Error) != "" {
+		switch {
+		case projection.Error != nil && strings.TrimSpace(*projection.Error) != "":
 			run.ErrorMessage = *projection.Error
-		}
-		if reportErr != nil {
-			run.ErrorMessage += " (" + reportErr.Error() + ")"
+		case reportErr != nil:
+			run.ErrorMessage = "Guardian Agent verification report could not be ingested: " + reportErr.Error()
+		default:
+			run.ErrorMessage = "Guardian Agent finished without a verification_report.json artifact"
 		}
 	}
 	_ = s.store.UpdateVerificationRun(ctx, run)
@@ -305,7 +450,11 @@ func (s *Server) finalizeVerificationRun(ctx context.Context, run store.Verifica
 	}
 	_ = s.store.UpdateVerificationSuiteStatus(ctx, suite.WorkspaceID, suite.ID, nextSuiteStatus, newCursor)
 
-	if run.Status == "failed" && suite.AutoTriageOnFail && len(run.TriageJSON) == 0 && run.SessionID != "" {
+	// Inline triage in verification_report.json is a bounded run summary, not a
+	// substitute for the dedicated evidence-gathering turn. Always start the
+	// latter for an auto-triaged failed run; TriageStatus prevents duplicate
+	// dispatch while that task is active.
+	if run.Status == "failed" && suite.AutoTriageOnFail && run.TriageStatus != "running" && run.SessionID != "" {
 		if _, err := s.startVerificationTriage(ctx, suite, run); err != nil {
 			slog.Warn("verification auto triage", "run_id", run.ID, "error", err)
 		}
@@ -314,6 +463,8 @@ func (s *Server) finalizeVerificationRun(ctx context.Context, run store.Verifica
 }
 
 func applyVerificationReport(run *store.VerificationRun, report verificationReport) {
+	var previousExecution map[string]json.RawMessage
+	_ = json.Unmarshal(run.ExecutionJSON, &previousExecution)
 	run.CommitFrom = firstNonEmpty(report.CommitFrom, run.CommitFrom)
 	run.CommitTo = strings.TrimSpace(report.CommitTo)
 	run.AdvanceCursor = report.AdvanceCursor
@@ -321,12 +472,36 @@ func applyVerificationReport(run *store.VerificationRun, report verificationRepo
 	run.ArtifactsDir = strings.TrimSpace(report.ArtifactsDir)
 	run.LogTail = tailRunes(report.LogTail, 16000)
 	run.ExecutionJSON = rawOrEmpty(report.Execution)
+	var executionAssociations map[string]json.RawMessage
+	_ = json.Unmarshal(run.ExecutionJSON, &executionAssociations)
+	var previousRequests, executionRequests []verificationChangeRequest
+	_ = json.Unmarshal(previousExecution["change_requests"], &previousRequests)
+	_ = json.Unmarshal(executionAssociations["change_requests"], &executionRequests)
+	// A new artifact may only list newly created tests. Preserve earlier code
+	// fixes, while allowing a newer record for the same URL to update its snapshot.
+	var mergedRequests []verificationChangeRequest
+	seenRequests := make(map[string]int)
+	for _, group := range [][]verificationChangeRequest{previousRequests, executionRequests, report.ChangeRequests} {
+		for _, request := range group {
+			request.URL = strings.TrimSpace(request.URL)
+			if request.URL == "" {
+				continue
+			}
+			if index, ok := seenRequests[request.URL]; ok {
+				mergedRequests[index] = request
+			} else {
+				seenRequests[request.URL] = len(mergedRequests)
+				mergedRequests = append(mergedRequests, request)
+			}
+		}
+	}
+	report.ChangeRequests = mergedRequests
 	if len(report.Protocol) == 0 {
 		var existing map[string]json.RawMessage
 		_ = json.Unmarshal(run.ExecutionJSON, &existing)
 		report.Protocol = existing["test_protocol"]
 	}
-	if report.TargetVerification != nil || len(report.Deployment) > 0 || len(report.Protocol) > 0 || report.Preparation != nil || len(report.TestAssets) > 0 {
+	if report.TargetVerification != nil || len(report.Deployment) > 0 || len(report.Protocol) > 0 || report.Preparation != nil || len(report.TestAssets) > 0 || len(report.ChangeRequests) > 0 {
 		var execution map[string]json.RawMessage
 		_ = json.Unmarshal(run.ExecutionJSON, &execution)
 		if execution == nil {
@@ -346,6 +521,9 @@ func applyVerificationReport(run *store.VerificationRun, report verificationRepo
 		}
 		if len(report.TestAssets) > 0 {
 			execution["test_assets"] = report.TestAssets
+		}
+		if len(report.ChangeRequests) > 0 {
+			execution["change_requests"], _ = json.Marshal(report.ChangeRequests)
 		}
 		run.ExecutionJSON, _ = json.Marshal(execution)
 	}
@@ -480,6 +658,19 @@ func (s *Server) readVerificationReport(ctx context.Context, wid string, project
 	if err != nil {
 		return nil, err
 	}
+	return verificationReportFromFiles(files, projection.Content)
+}
+
+// Optional associations are compatible with older exporters and never replace
+// the deterministic report or cause an otherwise valid report to fail parsing.
+func verificationReportFromFiles(files map[string][]byte, content string) (*verificationReport, error) {
+	withAssociations := func(report *verificationReport) *verificationReport {
+		var requests []verificationChangeRequest
+		if json.Unmarshal(files["change_requests.json"], &requests) == nil {
+			report.ChangeRequests = append(report.ChangeRequests, requests...)
+		}
+		return report
+	}
 	if raw, ok := files["verification_report.json"]; ok {
 		var report verificationReport
 		if err := json.Unmarshal(raw, &report); err != nil {
@@ -491,7 +682,7 @@ func (s *Server) readVerificationReport(ctx context.Context, wid string, project
 		if len(report.Protocol) == 0 {
 			report.Protocol = files["verification_contract.json"]
 		}
-		return &report, nil
+		return withAssociations(&report), nil
 	}
 	if raw, ok := files["execution_result.json"]; ok {
 		report := verificationReport{SchemaVersion: verificationReportSchema, Execution: raw}
@@ -519,13 +710,13 @@ func (s *Server) readVerificationReport(ctx context.Context, wid string, project
 			report.CommitFrom = firstNonEmpty(manifest.FromCommit, manifest.BaseSHA)
 			report.CommitTo = firstNonEmpty(manifest.ToCommit, manifest.HeadSHA)
 		}
-		return &report, nil
+		return withAssociations(&report), nil
 	}
 	// Fallback: the Agent may have inlined the report in its final reply.
-	if raw, ok := extractVerificationReportFromText(projection.Content); ok {
+	if raw, ok := extractVerificationReportFromText(content); ok {
 		var report verificationReport
 		if json.Unmarshal(raw, &report) == nil && report.Status != "" {
-			return &report, nil
+			return withAssociations(&report), nil
 		}
 	}
 	return nil, nil
@@ -544,7 +735,7 @@ func (s *Server) verificationArtifacts(ctx context.Context, wid string, projecti
 		}
 		name := strings.ToLower(path.Base(strings.TrimSpace(artifact.Name)))
 		switch name {
-		case "verification_contract.json", "verification_report.json", "execution_result.json", "verdict.json", "chaos_summary.json", "infra_diff.json", "change_manifest.json", "triage_report.json":
+		case "verification_contract.json", "verification_report.json", "execution_result.json", "verdict.json", "chaos_summary.json", "infra_diff.json", "change_manifest.json", "triage_report.json", "change_requests.json":
 		default:
 			continue
 		}
@@ -606,6 +797,14 @@ func tailRunes(text string, max int) string {
 		return text
 	}
 	return string(runes[len(runes)-max:])
+}
+
+func headRunes(text string, max int) string {
+	runes := []rune(text)
+	if len(runes) <= max {
+		return text
+	}
+	return string(runes[:max]) + "…"
 }
 
 func rawOrEmpty(raw json.RawMessage) json.RawMessage {

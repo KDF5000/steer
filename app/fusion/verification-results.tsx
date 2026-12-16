@@ -22,6 +22,10 @@ import {
 import { Button } from '@/components/ui/button';
 import type { VerificationRunRecord } from '@/lib/steer-client';
 import { cn } from '@/lib/utils';
+import {
+  verificationChangeGroups,
+  type RelatedVerificationChange,
+} from '@/lib/verification-changes';
 import { VerificationTriage } from './verification-triage';
 import { PersistentObservation } from './verification-monitor';
 import { VerificationCases } from './verification-cases';
@@ -32,7 +36,10 @@ import {
   VerificationProtocolResults,
   VerificationProtocolCoverage,
 } from './verification-protocol';
-import { parseVerificationProtocol, type VerificationProtocol } from '@/lib/verification-contract';
+import {
+  parseVerificationProtocol,
+  type VerificationProtocol,
+} from '@/lib/verification-contract';
 
 const statuses: Record<string, { label: string; tone: string }> = {
   idle: { label: '待运行', tone: 'bg-muted text-muted-foreground' },
@@ -708,13 +715,14 @@ export function VerificationRunDetail({
   const coverage = run.executionJson?.autonomous_coverage;
   const preparation = run.executionJson?.preparation;
   const testAssets = run.executionJson?.test_assets;
+  const relatedChanges = verificationChangeGroups(run.executionJson ?? {});
 
   return (
-    <div className="space-y-4">
+    <div className="flex min-w-0 flex-col gap-4">
       <Button
         variant="ghost"
         size="sm"
-        className="-ml-2 text-muted-foreground"
+        className="-ml-2 self-start text-muted-foreground"
         onClick={onBack}
       >
         <ArrowLeft /> 返回运行记录
@@ -777,9 +785,20 @@ export function VerificationRunDetail({
           </div>
         )}
       </VerificationSection>
-      {run.status === 'failed' && <VerificationFailureOverview run={run} protocol={protocol} />}
+      {run.status === 'failed' && (
+        <VerificationFailureOverview run={run} protocol={protocol} />
+      )}
       {protocol && <ProtocolSummary protocol={protocol} />}
+      {relatedChanges.created.length > 0 && (
+        <VerificationSection
+          title={`本轮创建的 MR / PR · ${relatedChanges.created.length}`}
+          description="本轮经授权创建的代码修复、补测或验证框架变更。"
+        >
+          <VerificationChangeList changes={relatedChanges.created} />
+        </VerificationSection>
+      )}
       <Tabs
+        hidden={active}
         value={detailTab}
         onValueChange={(value) => setDetailTab(String(value))}
         className="gap-4"
@@ -874,7 +893,9 @@ export function VerificationRunDetail({
               description={
                 testAssets.status === 'submitted'
                   ? '已提交 MR，等待人工审查合入'
-                  : '测试资产待提交'
+                  : testAssets.status === 'retained'
+                    ? '已保存测试源码与执行证据，当前不自动提 MR'
+                    : '测试源码与执行证据待保存'
               }
             >
               <div className="space-y-2 text-sm">
@@ -887,6 +908,17 @@ export function VerificationRunDetail({
                 {testAssets.commit && (
                   <p className="break-all font-mono text-xs text-muted-foreground">
                     {testAssets.commit}
+                  </p>
+                )}
+                {testAssets.artifact_name && (
+                  <p className="text-xs text-muted-foreground wrap-anywhere">
+                    证据包：{testAssets.artifact_name}
+                    {testAssets.sha256 && (
+                      <span title={testAssets.sha256}>
+                        {' · '}SHA256：
+                        <code>{testAssets.sha256.slice(0, 12)}</code>
+                      </span>
+                    )}
                   </p>
                 )}
                 {testAssets.mr_url &&
@@ -975,6 +1007,16 @@ export function VerificationRunDetail({
           )}
         </TabsContent>
         <TabsContent value="process" keepMounted className="space-y-4">
+          {relatedChanges.provenance.length > 0 && (
+            <Foldout
+              title={`版本来源与参考 · ${relatedChanges.provenance.length}`}
+            >
+              <p className="text-xs leading-6 text-muted-foreground">
+                本轮使用版本的已有 MR / PR 来源与参考信息；状态为记录时快照。
+              </p>
+              <VerificationChangeList changes={relatedChanges.provenance} />
+            </Foldout>
+          )}
           {protocol?.windows?.length ? (
             <VerificationSection
               title="实验时间窗口"
@@ -1182,6 +1224,73 @@ export function VerificationRunDetail({
           )}
         </TabsContent>
       </Tabs>
+    </div>
+  );
+}
+
+function VerificationChangeList({
+  changes,
+}: {
+  changes: RelatedVerificationChange[];
+}) {
+  return (
+    <div className="divide-y divide-border">
+      {changes.map((change) => (
+        <div key={change.url} className="space-y-2 px-5 py-4">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="rounded-md bg-muted px-2 py-1 font-medium">
+              {change.label}
+            </span>
+            <span className="text-muted-foreground">
+              {change.relationLabel}
+            </span>
+            {change.status && (
+              <span className="text-muted-foreground">
+                记录时状态：
+                {(
+                  {
+                    open: '待合入',
+                    merged: '已合入',
+                    closed: '已关闭',
+                    submitted: '已提交',
+                  } as Record<string, string>
+                )[change.status] ?? change.status}
+              </span>
+            )}
+            {change.source === 'verified_backfill' && (
+              <span className="text-muted-foreground">经核对补录</span>
+            )}
+          </div>
+          <a
+            href={change.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-start gap-2 text-sm font-medium text-primary hover:underline"
+          >
+            <span className="wrap-anywhere">
+              {change.requestLabel} · {change.title || '查看关联变更'}
+            </span>
+            <ArrowUpRight className="mt-0.5 size-4 shrink-0" />
+          </a>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            {change.repository && <span>{change.repository}</span>}
+            {change.commit && (
+              <span title={change.commit}>
+                {change.relation === 'validated' ? '验证提交' : '关联提交'}：
+                <code>{change.commit.slice(0, 12)}</code>
+              </span>
+            )}
+            {change.branch && (
+              <span className="wrap-anywhere">分支：{change.branch}</span>
+            )}
+          </div>
+          {change.note && (
+            <p className="text-xs leading-6 text-muted-foreground wrap-anywhere">
+              {change.note}
+            </p>
+          )}
+        </div>
+      ))}
     </div>
   );
 }

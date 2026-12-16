@@ -1,10 +1,22 @@
 'use client';
 
-import { ChevronDown, FileText, LoaderCircle, Stethoscope } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowUpRight,
+  ChevronDown,
+  Download,
+  FileText,
+  LoaderCircle,
+  Stethoscope,
+} from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Button } from '@/components/ui/button';
-import type { VerificationRunRecord } from '@/lib/steer-client';
+import { Button, buttonVariants } from '@/components/ui/button';
+import {
+  steer,
+  type ArtifactRecord,
+  type VerificationRunRecord,
+} from '@/lib/steer-client';
 
 function AnalysisText({ children }: { children: string }) {
   return (
@@ -15,6 +27,19 @@ function AnalysisText({ children }: { children: string }) {
     </div>
   );
 }
+
+function artifactName(value: string) {
+  return value.trim().split(/[\\/]/).pop()?.toLowerCase() ?? '';
+}
+
+function artifactSize(value: number | null) {
+  if (!value || value < 1) return '';
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / 1024 / 1024).toFixed(1)} MB`;
+}
+
+const emptyArtifacts: ArtifactRecord[] = [];
 
 export function VerificationTriage({
   run,
@@ -28,14 +53,99 @@ export function VerificationTriage({
   const triage = run.triageJson;
   const evidence = triage?.evidence?.filter((item) => item.trim()) ?? [];
   const commits = triage?.suspect_commits?.filter((item) => item.trim()) ?? [];
+  const ruledOut = triage?.ruled_out?.filter((item) => item.trim()) ?? [];
+  const logReferences = useMemo(
+    () =>
+      triage?.log_references?.filter(
+        (item) => item.label || item.locator || item.artifact_name,
+      ) ?? [],
+    [triage?.log_references],
+  );
   const conclusion = triage?.root_cause?.trim();
+  const mechanism = triage?.failure_mechanism?.trim();
   const suggestions = triage?.suggestions?.trim();
+  const verificationMethod = triage?.verification_method?.trim();
   const report = run.triageReport?.trim();
+  const artifactTaskIds = useMemo(
+    () => Array.from(new Set([run.taskId, run.triageTaskId].filter(Boolean))),
+    [run.taskId, run.triageTaskId],
+  );
+  const artifactRequestKey = artifactTaskIds.join(':');
+  const [artifactState, setArtifactState] = useState<{
+    key: string;
+    artifacts: ArtifactRecord[];
+    error: string;
+  }>({ key: '', artifacts: [], error: '' });
+  const artifacts =
+    artifactState.key === artifactRequestKey
+      ? artifactState.artifacts
+      : emptyArtifacts;
+  const artifactsLoading =
+    !!artifactRequestKey && artifactState.key !== artifactRequestKey;
+  const artifactsError =
+    artifactState.key === artifactRequestKey ? artifactState.error : '';
+
+  useEffect(() => {
+    if (!artifactTaskIds.length) return;
+    const controller = new AbortController();
+    Promise.all(
+      artifactTaskIds.map((id) => steer.taskArtifacts(id, controller.signal)),
+    )
+      .then((groups) => {
+        const seen = new Set<string>();
+        const next = groups.flat().filter((item) => {
+          if (seen.has(item.id)) return false;
+          seen.add(item.id);
+          return true;
+        });
+        setArtifactState({
+          key: artifactRequestKey,
+          artifacts: next,
+          error: '',
+        });
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setArtifactState({
+          key: artifactRequestKey,
+          artifacts: [],
+          error: error instanceof Error ? error.message : '日志产物读取失败',
+        });
+      });
+    return () => controller.abort();
+  }, [artifactRequestKey, artifactTaskIds]);
+
+  const evidenceArtifacts = useMemo(() => {
+    const referenced = new Set(
+      logReferences
+        .map((item) => artifactName(item.artifact_name ?? ''))
+        .filter(Boolean),
+    );
+    return artifacts.filter((item) => {
+      const name = artifactName(item.name);
+      return (
+        referenced.has(name) ||
+        /(log|diag|trace|evidence|journal|triage|debug|core|dump)/i.test(name)
+      );
+    });
+  }, [artifacts, logReferences]);
+
+  const artifactByName = useMemo(
+    () =>
+      new Map(
+        artifacts.map((item) => [artifactName(item.name), item] as const),
+      ),
+    [artifacts],
+  );
   const hasStructured = !!(
     conclusion ||
+    mechanism ||
     suggestions ||
+    verificationMethod ||
     evidence.length ||
-    commits.length
+    commits.length ||
+    ruledOut.length ||
+    logReferences.length
   );
   const hasContent = hasStructured || !!report;
   const state = run.triageStatus || 'none';
@@ -58,6 +168,13 @@ export function VerificationTriage({
       test_issue: '用例问题',
     } as Record<string, string>
   )[triage?.category ?? ''];
+  const diagnosis = (
+    {
+      confirmed: '根因已确认',
+      probable: '高概率原因',
+      inconclusive: '证据不足',
+    } as Record<string, string>
+  )[triage?.diagnosis_status ?? ''];
   const retry = state === 'failed' || state === 'completed' || hasContent;
 
   return (
@@ -79,6 +196,11 @@ export function VerificationTriage({
             </output>
             {category && (
               <span className="text-xs text-muted-foreground">{category}</span>
+            )}
+            {diagnosis && (
+              <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                {diagnosis}
+              </span>
             )}
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
@@ -113,6 +235,12 @@ export function VerificationTriage({
             <div className="max-w-[90ch]">
               <AnalysisText>{conclusion}</AnalysisText>
             </div>
+          </div>
+        )}
+        {mechanism && (
+          <div className="max-w-[90ch] px-1">
+            <h3 className="mb-2 text-xs font-semibold">故障机制</h3>
+            <AnalysisText>{mechanism}</AnalysisText>
           </div>
         )}
         {suggestions && (
@@ -167,6 +295,144 @@ export function VerificationTriage({
               })}
             </ol>
           </details>
+        )}
+        {ruledOut.length > 0 && (
+          <details className="group/ruled-out rounded-lg border border-border">
+            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-4 py-3 text-xs font-medium hover:bg-muted/50 [&::-webkit-details-marker]:hidden">
+              已排除方向
+              <span className="text-muted-foreground">
+                {ruledOut.length} 项
+              </span>
+              <ChevronDown className="ml-auto size-4 shrink-0 text-muted-foreground group-open/ruled-out:rotate-180" />
+            </summary>
+            <ul className="list-disc space-y-2 border-t border-border px-8 py-3 text-sm leading-6">
+              {ruledOut.map((item, index) => (
+                <li key={index}>{item}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {(logReferences.length > 0 ||
+          evidenceArtifacts.length > 0 ||
+          artifactsLoading ||
+          artifactsError) && (
+          <div className="rounded-lg border border-border">
+            <div className="border-b border-border px-4 py-3">
+              <h3 className="text-xs font-semibold">日志与诊断证据</h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                可直接打开原始日志地址，或下载本轮保留的 Relay
+                证据产物自助排查。
+              </p>
+            </div>
+            <div className="divide-y divide-border">
+              {logReferences.map((item, index) => {
+                const artifact = artifactByName.get(
+                  artifactName(item.artifact_name ?? ''),
+                );
+                const external = /^https:\/\//i.test(item.locator ?? '');
+                return (
+                  <div
+                    key={`${item.label ?? 'log'}-${index}`}
+                    className="flex flex-wrap items-start justify-between gap-3 px-4 py-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium wrap-anywhere">
+                        {item.label || item.artifact_name || '运行日志'}
+                      </p>
+                      <p className="mt-1 text-xs wrap-anywhere text-muted-foreground">
+                        {[item.source, item.host, item.time_range]
+                          .filter(Boolean)
+                          .join(' · ') || '本轮诊断证据'}
+                      </p>
+                      {item.locator && !external && (
+                        <code className="mt-1 block text-[11px] wrap-anywhere text-muted-foreground">
+                          {item.locator}
+                        </code>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 flex-wrap gap-2">
+                      {external && (
+                        <a
+                          href={item.locator}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={buttonVariants({
+                            size: 'sm',
+                            variant: 'outline',
+                          })}
+                        >
+                          打开日志 <ArrowUpRight />
+                        </a>
+                      )}
+                      {artifact && (
+                        <a
+                          href={steer.artifactDownloadURL(artifact.id)}
+                          className={buttonVariants({
+                            size: 'sm',
+                            variant: 'outline',
+                          })}
+                        >
+                          下载证据 <Download />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              {evidenceArtifacts
+                .filter(
+                  (item) =>
+                    !logReferences.some(
+                      (reference) =>
+                        artifactName(reference.artifact_name ?? '') ===
+                        artifactName(item.name),
+                    ),
+                )
+                .map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium wrap-anywhere">
+                        {item.name}
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {[item.type, artifactSize(item.size)]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    </div>
+                    <a
+                      href={steer.artifactDownloadURL(item.id)}
+                      className={buttonVariants({
+                        size: 'sm',
+                        variant: 'outline',
+                      })}
+                    >
+                      下载 <Download />
+                    </a>
+                  </div>
+                ))}
+              {artifactsLoading && (
+                <p className="flex items-center gap-2 px-4 py-3 text-xs text-muted-foreground">
+                  <LoaderCircle className="size-3.5 animate-spin" />
+                  正在读取日志产物…
+                </p>
+              )}
+              {artifactsError && (
+                <p className="px-4 py-3 text-xs text-destructive">
+                  日志产物读取失败：{artifactsError}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+        {verificationMethod && (
+          <div className="max-w-[90ch] px-1">
+            <h3 className="mb-2 text-xs font-semibold">修复验收方法</h3>
+            <AnalysisText>{verificationMethod}</AnalysisText>
+          </div>
         )}
         {report &&
           (hasStructured ? (

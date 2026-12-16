@@ -1589,6 +1589,10 @@ export const steer = {
       events: RelayEvent[];
       artifacts: unknown[];
     }>(`/tasks/${encodeURIComponent(id)}`),
+  taskArtifacts: (id: string, signal?: AbortSignal) =>
+    request<ArtifactRecord[]>(`/tasks/${encodeURIComponent(id)}/artifacts`, {
+      signal,
+    }),
   streamRunEvents,
   streamTaskEvents: async (
     id: string,
@@ -1746,10 +1750,36 @@ export interface VerificationSuiteInput {
 
 export interface VerificationTriageRecord {
   category?: string;
+  diagnosis_status?: string;
   root_cause?: string;
+  failure_mechanism?: string;
   suspect_commits?: string[];
   evidence?: string[];
+  ruled_out?: string[];
+  log_references?: Array<{
+    label?: string;
+    source?: string;
+    host?: string;
+    time_range?: string;
+    locator?: string;
+    artifact_name?: string;
+  }>;
   suggestions?: string;
+  verification_method?: string;
+}
+
+export interface VerificationChangeRequest {
+  url: string;
+  title?: string;
+  repository?: string;
+  kind?: 'code_fix' | 'test_case' | 'verification_fix' | 'other';
+  relation?: 'created' | 'validated' | 'reference';
+  commit?: string;
+  branch?: string;
+  status?: string;
+  source?: string;
+  recorded_at?: string;
+  note?: string;
 }
 
 export interface TriggerVerificationRunInput {
@@ -1798,16 +1828,24 @@ export interface VerificationRunRecord {
     }>;
   };
   executionJson: {
+    change_requests?: VerificationChangeRequest[];
     preparation?: {
       status?: string;
       error?: string;
       safe_to_repair?: boolean;
-      gaps?: Array<{ behavior?: string; changed_files?: string[]; case_ids?: string[] }>;
+      gaps?: Array<{
+        behavior?: string;
+        changed_files?: string[];
+        case_ids?: string[];
+      }>;
     };
     test_assets?: {
       status?: string;
       commit?: string;
       mr_url?: string;
+      artifact_name?: string;
+      sha256?: string;
+      base_commit?: string;
       error?: string;
       generated_cases?: Array<{ id: string; purpose?: string }>;
     };
