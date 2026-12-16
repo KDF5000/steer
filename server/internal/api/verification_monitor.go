@@ -182,6 +182,31 @@ func (s *Server) syncVerificationMonitors(ctx context.Context) {
 		_, _ = s.startVerificationTriage(ctx, suite, run)
 	}
 }
+
+// nonBlockingPersistentCheck requires one unambiguous deterministic Oracle check.
+func nonBlockingPersistentCheck(raw json.RawMessage) bool {
+	var verdict struct {
+		Checks []struct {
+			Name     string `json:"name"`
+			Status   string `json:"status"`
+			Blocking *bool  `json:"blocking"`
+		} `json:"checks"`
+	}
+	if json.Unmarshal(raw, &verdict) != nil {
+		return false
+	}
+	count := 0
+	for _, check := range verdict.Checks {
+		if check.Name != "persistent_observation" {
+			continue
+		}
+		count++
+		if check.Status != "observe" || check.Blocking == nil || *check.Blocking {
+			return false
+		}
+	}
+	return count == 1
+}
 func (s *Server) enforceVerificationMonitor(ctx context.Context, run *store.VerificationRun, suite store.VerificationSuite) {
 	if !persistentVerificationEnabled(suite.ProfileJSON) || run.DryRun {
 		return
@@ -189,33 +214,48 @@ func (s *Server) enforceVerificationMonitor(ctx context.Context, run *store.Veri
 	reason := "Persistent observation evidence is missing or unhealthy"
 	var evidence struct {
 		Observation struct {
-			Status     string `json:"status"`
-			Continuous bool   `json:"continuous"`
+			Schema       string `json:"schema_version"`
+			Status       string `json:"status"`
+			Continuous   bool   `json:"continuous"`
+			Blocking     *bool  `json:"blocking"`
+			RetestPolicy string `json:"retest_policy"`
 		} `json:"persistent_observation"`
 	}
-	if json.Unmarshal(run.ExecutionJSON, &evidence) == nil && evidence.Observation.Status == "healthy" && evidence.Observation.Continuous {
-		monitors, err := s.store.VerificationMonitors(ctx, suite.WorkspaceID)
-		if err == nil {
-			for _, m := range monitors {
-				if m.SuiteID != suite.ID {
-					continue
-				}
-				snapshot, err := validateMonitorSnapshot(m.Snapshot, time.Now())
-				if err != nil || time.Since(m.LastSeenAt) > 2*time.Minute || snapshot.Status != "healthy" {
-					break
-				}
-				open := false
-				for _, event := range snapshot.Incidents {
-					if event.ResolvedAt == nil {
-						open = true
+	if json.Unmarshal(run.ExecutionJSON, &evidence) == nil {
+		observation := evidence.Observation
+		daily := run.Stage != "monitor" && observation.Schema == "steer.verification.observation.v1" && observation.Blocking != nil && !*observation.Blocking && observation.RetestPolicy == "daily_fresh_execution" && nonBlockingPersistentCheck(run.VerdictJSON)
+		if daily || (observation.Status == "healthy" && observation.Continuous) {
+			monitors, err := s.store.VerificationMonitors(ctx, suite.WorkspaceID)
+			if err == nil {
+				for _, m := range monitors {
+					if m.SuiteID != suite.ID {
+						continue
+					}
+					snapshot, err := validateMonitorSnapshot(m.Snapshot, time.Now())
+					if err != nil || time.Since(m.LastSeenAt) > 2*time.Minute {
 						break
 					}
+					// Daily experiments retest historical failures independently, but still
+					// require a valid heartbeat received through authenticated ingress.
+					if daily && (snapshot.Status == "healthy" || snapshot.Status == "failed") {
+						return
+					}
+					if snapshot.Status != "healthy" {
+						break
+					}
+					open := false
+					for _, event := range snapshot.Incidents {
+						if event.ResolvedAt == nil {
+							open = true
+							break
+						}
+					}
+					if !open {
+						return
+					}
+					reason = "Unresolved persistent verification incident"
+					break
 				}
-				if !open {
-					return
-				}
-				reason = "Unresolved persistent verification incident"
-				break
 			}
 		}
 	}
