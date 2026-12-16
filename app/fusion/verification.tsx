@@ -52,12 +52,13 @@ import {
 import {
   isVerificationActive,
   VerificationEmpty,
+  VerificationFailureOverview,
   VerificationHistory,
   VerificationLoadError,
   VerificationMetrics,
   VerificationRunDetail,
+  VerificationRunMeta,
   VerificationSection,
-  verificationStages,
   VerificationStatus,
 } from './verification-results';
 
@@ -729,18 +730,7 @@ function SuiteWorkspace({
           </Button>
         </TabsContent>
 
-        <TabsContent value="overview" className="space-y-4 pt-2">
-          <VerificationMonitor
-            key={suite.id}
-            suiteId={suite.id}
-            enabled={
-              (
-                suite.profileJson?.long_running as
-                  | { enabled?: boolean }
-                  | undefined
-              )?.enabled === true
-            }
-          />
+        <TabsContent value="overview" className="flex flex-col gap-4 pt-2">
           {runError && (
             <VerificationLoadError
               error={runError}
@@ -748,45 +738,105 @@ function SuiteWorkspace({
             />
           )}
           {latest ? (
-            <>
-              <VerificationSection
-                title="最近一次运行"
-                description={
-                  latest.dryRun
-                    ? 'Dry run · 接入检查'
-                    : latest.triggerSource === 'cron'
-                      ? '定时验证'
-                      : '验证结果'
-                }
-                action={
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => openRun(latest)}
-                  >
+            <VerificationSection
+              title="最近一次验证"
+              description={<VerificationRunMeta run={latest} />}
+              action={
+                <div className="flex flex-wrap items-center gap-2">
+                  {latest.sessionId && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => onOpenSession(latest.sessionId)}
+                    >
+                      <Bot /> Agent 会话
+                    </Button>
+                  )}
+                  <Button size="sm" onClick={() => openRun(latest)}>
                     查看详情 <ArrowRight />
                   </Button>
-                }
-              >
-                <div className="flex flex-wrap items-center gap-3 px-5 py-4 text-xs text-muted-foreground">
-                  <VerificationStatus status={latest.status} />
-                  <span>
-                    {verificationStages.find(
-                      (stage) => stage.id === latest.stage,
-                    )?.title ?? latest.stage}
-                  </span>
-                  {latest.errorMessage && (
-                    <span className="wrap-anywhere text-destructive">
-                      {latest.errorMessage}
-                    </span>
-                  )}
-                  {!latest.errorMessage && isVerificationActive(latest) && (
-                    <span>等待执行节点回传报告</span>
-                  )}
                 </div>
-              </VerificationSection>
-              <VerificationMetrics run={latest} />
-            </>
+              }
+            >
+              <div className="flex flex-col gap-4 p-4 @lg:p-5">
+                {latest.errorMessage && latest.status !== 'failed' && (
+                  <div className="flex items-start gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2.5 text-xs leading-5 wrap-anywhere text-destructive">
+                    <CircleAlert className="mt-0.5 size-4 shrink-0" />
+                    <span>{latest.errorMessage}</span>
+                  </div>
+                )}
+                {!latest.errorMessage && isVerificationActive(latest) && (
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
+                    等待执行节点回传报告；可进入详情查看实时阶段和用例进度。
+                  </div>
+                )}
+
+                {latest.status === 'failed' && (
+                  <VerificationFailureOverview
+                    run={latest}
+                    onShowFailures={() => openRun(latest)}
+                    onShowTriage={() => openRun(latest)}
+                  />
+                )}
+
+                <div className="rounded-xl border border-border bg-muted/25 p-3 @lg:p-4">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-semibold">执行指标与覆盖</h3>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        来自本轮回传的 verification
+                        report，覆盖计数与门禁判定以协议为准。
+                      </p>
+                    </div>
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      {latest.id}
+                    </span>
+                  </div>
+                  <VerificationMetrics run={latest} embedded />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs text-muted-foreground">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                    <span
+                      className="inline-flex items-center gap-1.5"
+                      title="套件当前已验证游标；只有门禁通过且允许推进时才会更新"
+                    >
+                      <GitCommitHorizontal className="size-3.5 shrink-0" />
+                      已验证提交
+                      {suite.lastVerifiedCommit ? (
+                        <code className="font-mono">
+                          {suite.lastVerifiedCommit.slice(0, 12)}
+                        </code>
+                      ) : (
+                        '暂无'
+                      )}
+                    </span>
+                    {(latest.commitFrom || latest.commitTo) && (
+                      <span
+                        className="inline-flex items-center gap-1.5 font-mono"
+                        title={`本轮验证范围：${latest.commitFrom || '—'} → ${latest.commitTo || '—'}`}
+                      >
+                        {latest.commitFrom.slice(0, 8) || '—'} →{' '}
+                        {latest.commitTo.slice(0, 8) || '—'}
+                      </span>
+                    )}
+                    {latest.advanceCursor && (
+                      <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                        本轮已推进游标
+                      </span>
+                    )}
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onTabChange('adapter')}
+                  >
+                    Skill 适配 <ArrowUpRight />
+                  </Button>
+                </div>
+              </div>
+            </VerificationSection>
           ) : runs && !runError ? (
             <VerificationSection
               title="首次验证"
@@ -823,26 +873,41 @@ function SuiteWorkspace({
               </VerificationEmpty>
             )
           )}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5">
-              <GitCommitHorizontal className="size-3.5 shrink-0" />
-              已验证提交：
-              {suite.lastVerifiedCommit ? (
-                <code title={suite.lastVerifiedCommit}>
-                  {suite.lastVerifiedCommit.slice(0, 12)}
-                </code>
-              ) : (
-                '暂无'
-              )}
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => onTabChange('adapter')}
-            >
-              查看适配 <ArrowUpRight />
-            </Button>
-          </div>
+
+          <VerificationMonitor
+            key={suite.id}
+            suiteId={suite.id}
+            enabled={
+              (
+                suite.profileJson?.long_running as
+                  | { enabled?: boolean }
+                  | undefined
+              )?.enabled === true
+            }
+          />
+
+          {!latest && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <GitCommitHorizontal className="size-3.5 shrink-0" />
+                已验证提交：
+                {suite.lastVerifiedCommit ? (
+                  <code title={suite.lastVerifiedCommit}>
+                    {suite.lastVerifiedCommit.slice(0, 12)}
+                  </code>
+                ) : (
+                  '暂无'
+                )}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onTabChange('adapter')}
+              >
+                查看适配 <ArrowUpRight />
+              </Button>
+            </div>
+          )}
         </TabsContent>
 
         <TabsContent value="runs" className="pt-2">
