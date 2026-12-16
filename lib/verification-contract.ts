@@ -41,8 +41,9 @@ export type VerificationWindowEvidence = {
   window_id: string;
   groups: {
     label: string;
-    kind: 'role' | 'check';
+    kind: 'role' | 'check' | 'window';
     status: VerificationEvidenceStatus;
+    detail?: string;
     final_status?: Exclude<VerificationEvidenceStatus, 'observed'>;
     checks: { label: string; actual: number | null; minimum?: number }[];
   }[];
@@ -401,6 +402,21 @@ function validateWindowEvidence(value: unknown, windows: Set<string>) {
       if (
         !object(group) ||
         !text(group.label) ||
+        (group.detail !== undefined && typeof group.detail !== 'string') ||
+        !list(group.checks)
+      )
+        throw new Error('覆盖证据缺少有效的行为或实测值');
+      if (group.kind === 'window') {
+        if (
+          group.status !== 'failed' ||
+          !text(group.detail) ||
+          group.checks.length > 0 ||
+          group.final_status !== undefined
+        )
+          throw new Error('窗口采集失败须提供错误说明');
+        continue;
+      }
+      if (
         (group.kind !== 'role' && group.kind !== 'check') ||
         !evidenceStatuses.includes(String(group.status)) ||
         (group.final_status !== undefined &&
@@ -408,7 +424,6 @@ function validateWindowEvidence(value: unknown, windows: Set<string>) {
             !['passed', 'failed', 'incomplete'].includes(
               group.final_status,
             ))) ||
-        !list(group.checks) ||
         !group.checks.length ||
         !group.checks.every(
           (check) =>

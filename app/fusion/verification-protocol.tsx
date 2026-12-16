@@ -455,6 +455,9 @@ function RowEvidence({
                         {g.final_status &&
                           ` · 终态${statusLabel(g.final_status)}`}
                       </p>
+                      {g.detail && (
+                        <p className="text-muted-foreground">{g.detail}</p>
+                      )}
                       {g.checks.map((check, j) => (
                         <p
                           key={`${check.label}-${j}`}

@@ -210,6 +210,37 @@ test('observation and terminal evidence remain distinct from in-action telemetry
   assert.ok(parse(p).error);
 });
 
+test('an action-window collection failure does not invalidate the run report', () => {
+  const p = plannedSample();
+  p.windows = [
+    { id: 'upgrade', label: '升级期间', kind: 'action', status: 'passed' },
+  ];
+  const result = p.results[0];
+  result.status = 'failed';
+  const group = {
+    label: '动作窗口',
+    kind: 'window',
+    status: 'failed',
+    detail: '采集前用例已经退出',
+    checks: [],
+  };
+  result.evidence = [{ window_id: 'upgrade', groups: [group] }];
+  p.timing = {
+    segments: [
+      { id: 'upgrade', label: '升级期间', started_at: 1, finished_at: 2 },
+    ],
+  };
+  const parsed = parse(p);
+  assert.equal(parsed.error, undefined);
+  assert.equal(parsed.value.timing.segments[0].finished_at, 2);
+  assert.equal(verificationExecutions(parsed.value)[0].status, 'failed');
+  group.detail = '';
+  assert.ok(parse(p).error);
+  group.detail = '采集前用例已经退出';
+  group.status = 'passed';
+  assert.ok(parse(p).error);
+});
+
 test('invalid and duplicate expectations cannot be shown as evidence', () => {
   const p = plannedSample();
   p.plan.expected_results.push(p.plan.expected_results[1]);
