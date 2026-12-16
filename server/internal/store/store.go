@@ -897,6 +897,16 @@ func (s *Store) MessageAttachment(ctx context.Context, wid, messageID, attachmen
 }
 
 func (s *Store) UpdateRun(ctx context.Context, wid, runID, status, content string, runErr *string, lastSeq int) error {
+	return s.updateRun(ctx, wid, runID, status, &content, runErr, &lastSeq)
+}
+
+// UpdateRunStatus records the authoritative Relay status without requiring an
+// event snapshot or overwriting content already projected from one.
+func (s *Store) UpdateRunStatus(ctx context.Context, wid, runID, status string, runErr *string) error {
+	return s.updateRun(ctx, wid, runID, status, nil, runErr, nil)
+}
+
+func (s *Store) updateRun(ctx context.Context, wid, runID, status string, content, runErr *string, lastSeq *int) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -912,18 +922,18 @@ func (s *Store) UpdateRun(ctx context.Context, wid, runID, status, content strin
 	if err != nil {
 		return err
 	}
-	if lastSeq < previousSeq || (isTerminal(previousStatus) && previousStatus != status) {
+	if (lastSeq != nil && *lastSeq < previousSeq) || (isTerminal(previousStatus) && (previousStatus != status || lastSeq == nil)) {
 		return nil
 	}
-	_, err = tx.Exec(ctx, `UPDATE messages SET content=$3,status=$4,error=$5,updated_at=now() WHERE workspace_id=$1 AND relay_run_id=$2`, wid, runID, content, status, runErr)
+	_, err = tx.Exec(ctx, `UPDATE messages SET content=COALESCE($3,content),status=$4,error=$5,updated_at=now() WHERE workspace_id=$1 AND relay_run_id=$2`, wid, runID, content, status, runErr)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE run_links SET status=$3,summary=$4,error=$5,last_event_sequence=$6,updated_at=now() WHERE workspace_id=$1 AND relay_run_id=$2`, wid, runID, status, content, runErr, lastSeq)
+	_, err = tx.Exec(ctx, `UPDATE run_links SET status=$3,summary=COALESCE($4,summary),error=$5,last_event_sequence=COALESCE($6,last_event_sequence),updated_at=now() WHERE workspace_id=$1 AND relay_run_id=$2`, wid, runID, status, content, runErr, lastSeq)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE tasks SET status=$3,result=$4,error=$5,updated_at=now(),completed_at=CASE WHEN $3 IN ('succeeded','failed','cancelled') THEN COALESCE(completed_at,now()) ELSE completed_at END WHERE workspace_id=$1 AND relay_run_id=$2`, wid, runID, status, content, runErr)
+	_, err = tx.Exec(ctx, `UPDATE tasks SET status=$3,result=COALESCE($4,result),error=$5,updated_at=now(),completed_at=CASE WHEN $3 IN ('succeeded','failed','cancelled') THEN COALESCE(completed_at,now()) ELSE completed_at END WHERE workspace_id=$1 AND relay_run_id=$2`, wid, runID, status, content, runErr)
 	if err != nil {
 		return err
 	}

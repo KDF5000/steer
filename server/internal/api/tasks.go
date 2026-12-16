@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -589,30 +590,40 @@ func (s *Server) syncRelayRun(ctx context.Context, wid, runID string) (runProjec
 	if err != nil {
 		return runProjection{}, err
 	}
-	events, err := s.relay.Events(ctx, runID)
-	if err != nil {
-		return runProjection{}, err
+	runErr := relayRunError(run)
+	finished := terminal(run.Status)
+	if finished {
+		if err := s.store.UpdateRunStatus(ctx, wid, runID, string(run.Status), runErr); err != nil {
+			return runProjection{}, err
+		}
 	}
-	if approved, approvalErr := s.autoApproveRun(ctx, wid, run, events); approvalErr != nil {
+	events, replayed, historyErr := readRunEventHistory(ctx, s.relay, run)
+	if historyErr != nil {
+		if !finished || ctx.Err() != nil {
+			return runProjection{}, historyErr
+		}
+		slog.Warn("terminal run event history unavailable", "run_id", runID, "error", historyErr)
+	} else if approved, approvalErr := s.autoApproveRun(ctx, wid, run, events); approvalErr != nil {
 		return runProjection{}, approvalErr
 	} else if approved {
-		events, err = s.relay.Events(ctx, runID)
+		if replayed {
+			// A replayed approval can only originate in a non-empty snapshot.
+			var newer []relay.Event
+			newer, err = replayRunEventHistory(ctx, s.relay, run, events[len(events)-1].Sequence, runEventReplayIdle)
+			events = append(events, newer...)
+		} else {
+			events, _, err = readRunEventHistory(ctx, s.relay, run)
+		}
 		if err != nil {
 			return runProjection{}, err
 		}
 	}
-	if err := s.store.SaveRunUsage(ctx, wid, run, events); err != nil {
-		return runProjection{}, fmt.Errorf("sync usage: %w", err)
+	if historyErr == nil {
+		if err := s.store.SaveRunUsage(ctx, wid, run, events); err != nil {
+			return runProjection{}, fmt.Errorf("sync usage: %w", err)
+		}
 	}
 	content, lastSeq := visibleAssistantContent(run.Status, events, run.Result)
-	var runErr *string
-	if run.Status == relay.RunFailed || run.Status == relay.RunCancelled {
-		message := run.Error
-		if message == "" {
-			message = "Run " + string(run.Status)
-		}
-		runErr = &message
-	}
 	artifacts := []relay.Artifact{}
 	if terminal(run.Status) {
 		artifacts, err = s.relay.Artifacts(ctx, runID)
@@ -634,11 +645,27 @@ func (s *Server) syncRelayRun(ctx context.Context, wid, runID string) (runProjec
 			}
 		}
 		artifacts = visible
+		if historyErr != nil && value(link.Summary) != "" {
+			content = value(link.Summary)
+		}
 	}
-	if err := s.store.UpdateRun(ctx, wid, runID, string(run.Status), content, runErr, lastSeq); err != nil {
-		return runProjection{}, err
+	if historyErr == nil {
+		if err := s.store.UpdateRun(ctx, wid, runID, string(run.Status), content, runErr, lastSeq); err != nil {
+			return runProjection{}, err
+		}
 	}
 	return runProjection{Run: run, Content: content, Error: runErr, Events: events, Artifacts: artifacts}, nil
+}
+
+func relayRunError(run relay.Run) *string {
+	if run.Status != relay.RunFailed && run.Status != relay.RunCancelled {
+		return nil
+	}
+	message := run.Error
+	if message == "" {
+		message = "Run " + string(run.Status)
+	}
+	return &message
 }
 
 func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {

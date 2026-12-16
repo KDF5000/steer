@@ -29,7 +29,7 @@ func (s *Server) StartUsageSync(ctx context.Context) func() {
 				taskCtx, stop := context.WithTimeout(ctx, 10*time.Second)
 				run, err := s.relay.GetRun(taskCtx, item.RunID)
 				if err == nil {
-					events, eventErr := s.relay.Events(taskCtx, item.RunID)
+					events, _, eventErr := readRunEventHistory(taskCtx, s.relay, run)
 					if eventErr == nil {
 						_, err = s.autoApproveRun(taskCtx, item.WorkspaceID, run, events)
 						if err == nil {
