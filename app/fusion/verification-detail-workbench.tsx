@@ -105,6 +105,50 @@ function Timeline({
   const intervals = entries.filter(
     (r) => r.startedAt !== undefined && r.finishedAt !== undefined,
   );
+  if (!intervals.length && !active) {
+    return (
+      <section className="overflow-hidden rounded-xl border border-border bg-card">
+        <div className="px-5 py-4">
+          <h2 className="text-sm font-semibold">测试分类与结果</h2>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">
+            此历史记录未采集分类起止时间，按阶段与执行环境展示结果；单项耗时见下方
+            Case 列表。
+          </p>
+        </div>
+        <div className="grid grid-cols-1 gap-3 px-5 pb-5 @xl:grid-cols-2 @4xl:grid-cols-3">
+          {entries
+            .filter((row) => row.count > 0)
+            .map((row) => (
+              <button
+                key={row.id}
+                type="button"
+                onClick={() => onSelect(row)}
+                aria-pressed={selected === row.id}
+                className={cn(
+                  'flex items-start justify-between gap-3 rounded-lg border border-border p-3.5 text-left hover:bg-muted/40',
+                  selected === row.id && 'border-primary/30 bg-primary/5',
+                )}
+              >
+                <span className="min-w-0">
+                  <span className="block text-xs font-medium break-words">
+                    {row.label}
+                  </span>
+                  <span className="mt-2 block text-[11px] text-muted-foreground">
+                    {row.count} 项检查 · 点击查看 Case
+                  </span>
+                </span>
+                <ResultBadge status={row.status} />
+              </button>
+            ))}
+          {!entries.some((row) => row.count > 0) && (
+            <p className="text-xs text-muted-foreground">
+              未回传分类执行明细，可继续查看本轮验收与证据。
+            </p>
+          )}
+        </div>
+      </section>
+    );
+  }
   const starts = intervals.map((r) => r.startedAt!);
   const ends = intervals.map((r) => r.finishedAt!);
   const min = starts.length ? Math.min(...starts) : 0;
@@ -683,6 +727,9 @@ export function VerificationDetailWorkbench({
     [...new Set(rows.map((r) => r.stage))].map((id) => ({ id, label: id }));
   const elapsed =
     protocol?.metrics.elapsed_sec ?? run.executionJson?.elapsed_sec;
+  const hasCaseTiming = rows.some(
+    (row) => row.startedAt !== undefined || row.finishedAt !== undefined,
+  );
   const failed = rows.filter((r) =>
     ['failed', 'error', 'conflict'].includes(r.status),
   ).length;
@@ -692,7 +739,7 @@ export function VerificationDetailWorkbench({
     setSelectedTime('');
   };
   return (
-    <div className="space-y-4">
+    <div className="flex min-w-0 flex-col gap-4">
       {run.status === 'passed' && (
         <div className="flex items-start gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-5 py-4">
           <Check className="mt-0.5 size-4 text-emerald-700" />
@@ -844,7 +891,7 @@ export function VerificationDetailWorkbench({
                     'Case / 测试场景',
                     '执行方式 / 版本',
                     '环境 / 测试机',
-                    '时间段 / 耗时',
+                    hasCaseTiming ? '时间段 / 耗时' : '执行耗时',
                     '结果',
                     '证据',
                   ].map((h) => (
@@ -914,14 +961,23 @@ export function VerificationDetailWorkbench({
                       </p>
                     </td>
                     <td className="whitespace-nowrap px-4 py-3.5">
-                      <p className="text-[11px] tabular-nums">
-                        {row.startedAt !== undefined ||
-                        row.finishedAt !== undefined
-                          ? `${detailTime(row.startedAt)} – ${detailTime(row.finishedAt)}`
-                          : '起止时间未记录'}
-                      </p>
-                      <p className="mt-1 text-[11px] text-muted-foreground tabular-nums">
-                        {detailDuration(row.seconds)}
+                      {hasCaseTiming && (
+                        <p className="text-[11px] tabular-nums">
+                          {row.startedAt !== undefined ||
+                          row.finishedAt !== undefined
+                            ? `${detailTime(row.startedAt)} – ${detailTime(row.finishedAt)}`
+                            : '未采集起止时间'}
+                        </p>
+                      )}
+                      <p
+                        className={cn(
+                          'text-[11px] tabular-nums',
+                          hasCaseTiming && 'mt-1 text-muted-foreground',
+                        )}
+                      >
+                        {row.seconds === undefined
+                          ? '—'
+                          : detailDuration(row.seconds)}
                       </p>
                     </td>
                     <td className="px-4 py-3.5">
