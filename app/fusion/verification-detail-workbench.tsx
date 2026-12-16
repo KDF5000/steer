@@ -7,16 +7,7 @@ import {
   useState,
   type Ref,
 } from 'react';
-import {
-  ArrowUpRight,
-  Check,
-  Clock3,
-  Copy,
-  Download,
-  FileText,
-  ListChecks,
-  ShieldCheck,
-} from 'lucide-react';
+import { ArrowUpRight, Copy, Download, ListChecks } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Sheet,
@@ -46,6 +37,12 @@ import {
   type DetailCase,
   type DetailTimeline,
 } from '@/lib/verification-detail';
+import {
+  VerificationBadge,
+  VerificationMetricGrid,
+  VerificationSection,
+  verificationSectionPadding,
+} from './verification-ui';
 import { VerificationFilters } from './verification-filters';
 
 const label = (status: string) =>
@@ -73,24 +70,23 @@ const problematic = (status: string) =>
     'unexpected',
   ].includes(status);
 function ResultBadge({ status }: { status: string }) {
+  const tone =
+    status === 'passed'
+      ? 'success'
+      : ['failed', 'error', 'conflict'].includes(status)
+        ? 'failure'
+        : status === 'running'
+          ? 'pending'
+          : problematic(status)
+            ? 'warning'
+            : 'neutral';
   return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11px]',
-        status === 'passed'
-          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-          : ['failed', 'error', 'conflict'].includes(status)
-            ? 'bg-destructive/10 text-destructive'
-            : status === 'running'
-              ? 'bg-primary/10 text-primary'
-              : 'bg-muted text-muted-foreground',
-      )}
-    >
-      <span className="size-1 rounded-full bg-current" />
+    <VerificationBadge tone={tone} spinning={status === 'running'}>
       {label(status)}
-    </span>
+    </VerificationBadge>
   );
 }
+
 function Timeline({
   entries,
   selected,
@@ -107,15 +103,16 @@ function Timeline({
   );
   if (!intervals.length && !active) {
     return (
-      <section className="overflow-hidden rounded-xl border border-border bg-card">
-        <div className="px-5 py-4">
-          <h2 className="text-sm font-semibold">测试分类与结果</h2>
-          <p className="mt-1 text-xs leading-5 text-muted-foreground">
-            此历史记录未采集分类起止时间，按阶段与执行环境展示结果；单项耗时见下方
-            Case 列表。
-          </p>
-        </div>
-        <div className="grid grid-cols-1 gap-3 px-5 pb-5 @xl:grid-cols-2 @4xl:grid-cols-3">
+      <VerificationSection
+        title="测试分类与结果"
+        description="按阶段与执行环境展示。此记录缺少分类起止时间，单项耗时见下方用例。"
+      >
+        <div
+          className={cn(
+            verificationSectionPadding,
+            'grid grid-cols-1 gap-3 @xl:grid-cols-2 @4xl:grid-cols-3',
+          )}
+        >
           {entries
             .filter((row) => row.count > 0)
             .map((row) => (
@@ -146,7 +143,7 @@ function Timeline({
             </p>
           )}
         </div>
-      </section>
+      </VerificationSection>
     );
   }
   const starts = intervals.map((r) => r.startedAt!);
@@ -155,26 +152,23 @@ function Timeline({
   const max = ends.length ? Math.max(...ends) : 0;
   const span = max - min;
   return (
-    <section className="overflow-hidden rounded-xl border border-border bg-card">
-      <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4">
-        <div>
-          <h2 className="text-sm font-semibold">测试时间轴</h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {intervals.length
-              ? '同一时间标尺呈现各类测试的执行窗口，点击测试行筛选下方 Case。'
-              : active
-                ? '等待执行节点回传阶段时间，暂不推算进度。'
-                : '此历史报告未记录分类起止时间，可继续查看各 Case 已回传的耗时。'}
-          </p>
-        </div>
-        {span > 0 && (
+    <VerificationSection
+      title="测试时间轴"
+      description={
+        intervals.length
+          ? '点击测试行筛选下方用例。'
+          : '等待执行节点回传阶段时间。'
+      }
+      action={
+        span > 0 && (
           <span className="text-xs text-muted-foreground tabular-nums">
             {detailTime(min)} → {detailTime(max)}
           </span>
-        )}
-      </div>
+        )
+      }
+    >
       <div className="overflow-x-auto">
-        <div className="min-w-[680px] px-5 pb-4">
+        <div className={cn(verificationSectionPadding, 'min-w-[680px]')}>
           <div className="grid grid-cols-[230px_minmax(0,1fr)_145px] pb-2 text-[10px] text-muted-foreground">
             <span>测试类别 / 阶段</span>
             <div className="relative h-4">
@@ -274,7 +268,7 @@ function Timeline({
           </p>
         </div>
       </div>
-    </section>
+    </VerificationSection>
   );
 }
 function CaseEvidence({
@@ -740,74 +734,46 @@ export function VerificationDetailWorkbench({
   };
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      {run.status === 'passed' && (
-        <div className="flex items-start gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-5 py-4">
-          <Check className="mt-0.5 size-4 text-emerald-700" />
-          <div>
-            <h2 className="text-sm font-semibold text-emerald-800 dark:text-emerald-300">
-              本轮通过
-            </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              确定性验收已通过。
-              {run.advanceCursor ? '验证游标已推进。' : '本轮未推进验证游标。'}
-            </p>
+      {!active && (
+        <VerificationSection title="执行指标">
+          <div className={verificationSectionPadding}>
+            <VerificationMetricGrid
+              metrics={[
+                {
+                  label: '测试执行耗时',
+                  value: detailDuration(elapsed),
+                  note: '执行器记录的实验耗时，与平台整轮耗时区分',
+                },
+                {
+                  label: '执行结果',
+                  value: counts
+                    ? protocol?.plan.expected_results !== undefined
+                      ? `${counts.passed} / ${counts.expected}`
+                      : `已回传 ${counts.received} 项`
+                    : `已回传 ${rows.length} 项`,
+                  note: failed
+                    ? `${failed} 项失败 / 执行错误`
+                    : '按实际执行实例统计',
+                },
+                {
+                  label: '测试组成',
+                  value: `${new Set(rows.map((r) => r.stage)).size} 类 · ${new Set(rows.map((r) => r.caseId)).size} 个用例`,
+                  note: '跨阶段与环境组合展开',
+                },
+                {
+                  label: 'Core / ASAN',
+                  value:
+                    run.infraJson?.core_metrics_valid === true ||
+                    run.infraJson?.infra_metrics_valid === true
+                      ? `${run.coreDumps} / ${(run.infraJson?.asan_metrics_valid ?? run.infraJson?.infra_metrics_valid) === true ? run.asanErrors : '未验证'}`
+                      : '未验证',
+                  note: '以本轮基础设施采集证据为准',
+                },
+              ]}
+            />
           </div>
-        </div>
+        </VerificationSection>
       )}
-      <dl className="grid grid-cols-2 gap-3 @3xl:grid-cols-4">
-        {[
-          {
-            label: '测试执行耗时',
-            value: detailDuration(elapsed),
-            note: '执行器记录的实验耗时，与平台整轮耗时区分',
-            icon: Clock3,
-          },
-          {
-            label: '检查结果',
-            value: counts
-              ? protocol?.plan.expected_results !== undefined
-                ? `${counts.passed} / ${counts.expected}`
-                : `已回传 ${counts.received} 项`
-              : `已回传 ${rows.length} 项`,
-            note: failed
-              ? `${failed} 项失败 / 执行错误`
-              : active
-                ? '最终结果等待完整报告'
-                : '按实际执行实例统计',
-            icon: ListChecks,
-          },
-          {
-            label: '测试组成',
-            value: `${new Set(rows.map((r) => r.stage)).size} 类 · ${new Set(rows.map((r) => r.caseId)).size} 个 Case`,
-            note: '跨阶段与环境组合展开',
-            icon: FileText,
-          },
-          {
-            label: 'Core / ASAN',
-            value:
-              run.infraJson?.core_metrics_valid === true ||
-              run.infraJson?.infra_metrics_valid === true
-                ? `${run.coreDumps} / ${(run.infraJson?.asan_metrics_valid ?? run.infraJson?.infra_metrics_valid) === true ? run.asanErrors : '未验证'}`
-                : '未验证',
-            note: '以本轮基础设施采集证据为准',
-            icon: ShieldCheck,
-          },
-        ].map(({ label: heading, value, note, icon: Icon }) => (
-          <div
-            key={heading}
-            className="rounded-xl border border-border bg-card px-4 py-3.5"
-          >
-            <dt className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Icon className="size-3.5" />
-              {heading}
-            </dt>
-            <dd className="mt-2 text-xl font-semibold tabular-nums">{value}</dd>
-            <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
-              {note}
-            </p>
-          </div>
-        ))}
-      </dl>
       <Timeline
         entries={entries}
         selected={selectedTime}
@@ -820,17 +786,11 @@ export function VerificationDetailWorkbench({
         }}
       />
       {!active && (
-        <section
+        <VerificationSection
           id="verification-detail-cases"
-          className="overflow-hidden rounded-xl border border-border bg-card"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4">
-            <div>
-              <h2 className="text-sm font-semibold">测试 Case</h2>
-              <p className="mt-1 text-xs text-muted-foreground">
-                每行对应一个阶段与环境组合，点击查看测试内容和本轮证据。
-              </p>
-            </div>
+          title="测试用例"
+          description="每行对应一个阶段与环境组合，点击查看测试内容和本轮证据。"
+          action={
             <Button
               size="sm"
               variant="outline"
@@ -845,8 +805,9 @@ export function VerificationDetailWorkbench({
             >
               查看异常项 · {rows.filter((r) => problematic(r.status)).length}
             </Button>
-          </div>
-          <div className="px-5 pb-4">
+          }
+        >
+          <div className={verificationSectionPadding}>
             <VerificationFilters
               search={search}
               onSearch={(v) => reset(() => setSearch(v))}
@@ -885,7 +846,7 @@ export function VerificationDetailWorkbench({
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[780px] text-left text-xs">
-              <thead className="border-y border-border bg-muted/40 text-[11px] text-muted-foreground">
+              <thead className="border-y border-border bg-muted/40 text-xs text-muted-foreground">
                 <tr>
                   {[
                     'Case / 测试场景',
@@ -1017,7 +978,7 @@ export function VerificationDetailWorkbench({
               </Button>
             )}
           </div>
-        </section>
+        </VerificationSection>
       )}
       <CaseDrawer
         key={selected?.id || 'closed'}

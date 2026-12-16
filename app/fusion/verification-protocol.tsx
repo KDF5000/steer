@@ -17,6 +17,7 @@ import {
   type VerificationWindow,
 } from '@/lib/verification-contract';
 import { Button } from '@/components/ui/button';
+import { VerificationMetricGrid } from './verification-ui';
 import { VerificationFilters } from './verification-filters';
 
 export function ManifestView({ manifest }: { manifest: VerificationManifest }) {
@@ -242,10 +243,8 @@ function CountNotes({ rows }: { rows: VerificationExecution[] }) {
 
 export function ProtocolSummary({
   protocol: p,
-  embedded = false,
 }: {
   protocol: VerificationProtocol;
-  embedded?: boolean;
 }) {
   const rows = verificationExecutions(p);
   const known = p.plan.expected_results !== undefined;
@@ -282,30 +281,7 @@ export function ProtocolSummary({
           : '本轮没有登记未覆盖风险',
     },
   ];
-  return (
-    <dl className="grid grid-cols-2 gap-3 @3xl:grid-cols-4">
-      {cards.map((card) => (
-        <div
-          key={card.label}
-          className={
-            embedded
-              ? 'min-w-0 rounded-lg border border-border bg-background/70 p-3.5'
-              : 'min-w-0 rounded-xl border border-border bg-card p-4'
-          }
-        >
-          <dt className="text-xs text-muted-foreground">{card.label}</dt>
-          <dd className="mt-2 text-lg font-semibold tabular-nums">
-            {card.value}
-          </dd>
-          {card.note && (
-            <dd className="mt-1 text-xs leading-5 text-muted-foreground">
-              {card.note}
-            </dd>
-          )}
-        </div>
-      ))}
-    </dl>
-  );
+  return <VerificationMetricGrid metrics={cards} />;
 }
 
 export function ProtocolMetrics({

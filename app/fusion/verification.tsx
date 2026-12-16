@@ -1,11 +1,15 @@
 'use client';
 
+import {
+  VerificationSection,
+  verificationSectionPadding,
+  verificationTabClass,
+} from './verification-ui';
 import { VerificationMonitor } from './verification-monitor';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowRight,
-  ArrowUpRight,
   Bot,
   CircleAlert,
   Clock3,
@@ -51,6 +55,7 @@ import {
 } from './verification-settings';
 import {
   isVerificationActive,
+  VerificationCommitRange,
   VerificationEmpty,
   VerificationFailureOverview,
   VerificationHistory,
@@ -58,14 +63,12 @@ import {
   VerificationMetrics,
   VerificationRunDetail,
   VerificationRunMeta,
-  VerificationSection,
+  VerificationSessionButton,
   VerificationStatus,
 } from './verification-results';
 
 type Tab = 'adapter' | 'overview' | 'runs';
 type Confirmation = 'delete' | 'unfreeze' | 'stop';
-const verificationTabClass =
-  'h-full rounded-none border-0 px-2 focus-visible:ring-inset focus-visible:-outline-offset-2 group-data-[orientation=horizontal]/tabs:after:bottom-0 @lg:px-4';
 const phases = [
   {
     icon: Layers,
@@ -743,22 +746,19 @@ function SuiteWorkspace({
               description={<VerificationRunMeta run={latest} />}
               action={
                 <div className="flex flex-wrap items-center gap-2">
-                  {latest.sessionId && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => onOpenSession(latest.sessionId)}
-                    >
-                      <Bot /> Agent 会话
-                    </Button>
-                  )}
+                  <VerificationSessionButton
+                    sessionId={latest.sessionId}
+                    onOpenSession={onOpenSession}
+                  />
                   <Button size="sm" onClick={() => openRun(latest)}>
                     查看详情 <ArrowRight />
                   </Button>
                 </div>
               }
             >
-              <div className="flex flex-col gap-4 p-4 @lg:p-5">
+              <div
+                className={`flex flex-col gap-4 ${verificationSectionPadding}`}
+              >
                 {latest.errorMessage && latest.status !== 'failed' && (
                   <div className="flex items-start gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2.5 text-xs leading-5 wrap-anywhere text-destructive">
                     <CircleAlert className="mt-0.5 size-4 shrink-0" />
@@ -768,33 +768,22 @@ function SuiteWorkspace({
                 {!latest.errorMessage && isVerificationActive(latest) && (
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
-                    等待执行节点回传报告；可进入详情查看实时阶段和用例进度。
+                    等待执行节点回传报告
                   </div>
                 )}
 
                 {latest.status === 'failed' && (
-                  <VerificationFailureOverview
-                    run={latest}
-                    onShowFailures={() => openRun(latest)}
-                    onShowTriage={() => openRun(latest)}
-                  />
+                  <VerificationFailureOverview run={latest} compact />
                 )}
 
-                <div className="rounded-xl border border-border bg-muted/25 p-3 @lg:p-4">
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-xs font-semibold">执行指标与覆盖</h3>
-                      <p className="mt-0.5 text-[11px] text-muted-foreground">
-                        来自本轮回传的 verification
-                        report，覆盖计数与门禁判定以协议为准。
-                      </p>
-                    </div>
-                    <span className="font-mono text-[11px] text-muted-foreground">
-                      {latest.id}
-                    </span>
+                {(!isVerificationActive(latest) ||
+                  latest.executionJson?.test_protocol !== undefined ||
+                  !!latest.executionJson?.cases?.length) && (
+                  <div className="flex flex-col gap-3">
+                    <h3 className="text-sm font-medium">执行指标与覆盖</h3>
+                    <VerificationMetrics run={latest} />
                   </div>
-                  <VerificationMetrics run={latest} embedded />
-                </div>
+                )}
 
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs text-muted-foreground">
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -805,23 +794,15 @@ function SuiteWorkspace({
                       <GitCommitHorizontal className="size-3.5 shrink-0" />
                       已验证提交
                       {suite.lastVerifiedCommit ? (
-                        <code className="font-mono">
+                        <code title={suite.lastVerifiedCommit}>
                           {suite.lastVerifiedCommit.slice(0, 12)}
                         </code>
                       ) : (
                         '暂无'
                       )}
                     </span>
-                    {(latest.commitFrom || latest.commitTo) && (
-                      <span
-                        className="inline-flex items-center gap-1.5 font-mono"
-                        title={`本轮验证范围：${latest.commitFrom || '—'} → ${latest.commitTo || '—'}`}
-                      >
-                        {latest.commitFrom.slice(0, 8) || '—'} →{' '}
-                        {latest.commitTo.slice(0, 8) || '—'}
-                      </span>
-                    )}
-                    {latest.advanceCursor && (
+                    <VerificationCommitRange run={latest} />
+                    {latest.advanceCursor && latest.status === 'passed' && (
                       <span className="font-medium text-emerald-700 dark:text-emerald-400">
                         本轮已推进游标
                       </span>
@@ -832,7 +813,7 @@ function SuiteWorkspace({
                     size="sm"
                     onClick={() => onTabChange('adapter')}
                   >
-                    Skill 适配 <ArrowUpRight />
+                    Skill 适配 <ArrowRight />
                   </Button>
                 </div>
               </div>
@@ -904,7 +885,7 @@ function SuiteWorkspace({
                 size="sm"
                 onClick={() => onTabChange('adapter')}
               >
-                查看适配 <ArrowUpRight />
+                Skill 适配 <ArrowRight />
               </Button>
             </div>
           )}

@@ -1,12 +1,13 @@
 'use client';
 
-import { useRef, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import {
   Activity,
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  Bot,
   ChevronDown,
   CircleAlert,
   Clock3,
@@ -14,7 +15,6 @@ import {
   GitCommitHorizontal,
   History,
   ListChecks,
-  LoaderCircle,
   ShieldCheck,
   Square,
   Stethoscope,
@@ -26,6 +26,12 @@ import {
   verificationChangeGroups,
   type RelatedVerificationChange,
 } from '@/lib/verification-changes';
+import {
+  VerificationBadge,
+  VerificationSection,
+  verificationSectionPadding,
+  verificationTabClass,
+} from './verification-ui';
 import { VerificationTriage } from './verification-triage';
 import { PersistentObservation } from './verification-monitor';
 import {
@@ -44,35 +50,24 @@ import {
   type VerificationProtocol,
 } from '@/lib/verification-contract';
 
-const statuses: Record<string, { label: string; tone: string }> = {
-  idle: { label: '待运行', tone: 'bg-muted text-muted-foreground' },
-  queued: { label: '排队中', tone: 'bg-violet-50 text-violet-700' },
-  running: { label: '运行中', tone: 'bg-indigo-50 text-indigo-700' },
-  passed: { label: '通过', tone: 'bg-emerald-50 text-emerald-800' },
-  failed: { label: '失败', tone: 'bg-rose-50 text-rose-800' },
-  frozen: { label: '已冻结', tone: 'bg-amber-50 text-amber-900' },
-  cancelled: { label: '已停止', tone: 'bg-muted text-muted-foreground' },
-};
+const statuses = {
+  idle: ['待运行', 'neutral'],
+  queued: ['排队中', 'pending'],
+  running: ['运行中', 'pending'],
+  passed: ['通过', 'success'],
+  failed: ['失败', 'failure'],
+  frozen: ['已冻结', 'warning'],
+  cancelled: ['已停止', 'neutral'],
+} as const;
 
 export function VerificationStatus({ status }: { status: string }) {
-  const config = statuses[status] ?? {
-    label: status || '未知',
-    tone: 'bg-muted text-muted-foreground',
-  };
+  const [label, tone] = Object.hasOwn(statuses, status)
+    ? statuses[status as keyof typeof statuses]
+    : ([status || '未知', 'neutral'] as const);
   return (
-    <span
-      className={cn(
-        'inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs leading-none font-medium whitespace-nowrap',
-        config.tone,
-      )}
-    >
-      {status === 'running' ? (
-        <LoaderCircle className="size-3 animate-spin motion-reduce:animate-none" />
-      ) : (
-        <span className="size-1.5 rounded-full bg-current opacity-70" />
-      )}
-      {config.label}
-    </span>
+    <VerificationBadge tone={tone} spinning={status === 'running'}>
+      {label}
+    </VerificationBadge>
   );
 }
 
@@ -108,7 +103,7 @@ export const isVerificationActive = (run: VerificationRunRecord) =>
 const runStage = (run: VerificationRunRecord) =>
   run.stage === 'monitor'
     ? '长稳异常'
-    : (verificationStages.find((stage) => stage.id === run.stage)?.label ??
+    : (verificationStages.find((stage) => stage.id === run.stage)?.title ??
       run.stage);
 const triggerLabel = (run: VerificationRunRecord) =>
   ({ manual: '手动', cron: '定时', scheduled: '定时', monitor: '持续监控' })[
@@ -142,42 +137,67 @@ function duration(run: VerificationRunRecord) {
     .join(' ');
 }
 
-export function VerificationRunMeta({
-  run,
-  className,
-}: {
-  run: VerificationRunRecord;
-  className?: string;
-}) {
+export function VerificationRunMeta({ run }: { run: VerificationRunRecord }) {
+  const elapsed = duration(run);
   return (
-    <div
-      className={cn(
-        'flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground',
-        className,
-      )}
-    >
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
       <VerificationStatus status={run.status} />
-      <span>
-        {verificationStages.find((stage) => stage.id === run.stage)?.title ??
-          run.stage}
-      </span>
-      <span title="平台记录的运行开始时间">
-        <Clock3 className="mr-1.5 inline size-3.5" />
+      <span>{runStage(run)}</span>
+      <time
+        dateTime={run.startedAt || run.createdAt}
+        title={run.startedAt ? '开始时间' : '提交时间'}
+      >
         {formatTime(run.startedAt || run.createdAt)}
-      </span>
-      {run.finishedAt && (
-        <span title="包含 Agent 准备、执行、报告回传和平台落库的整轮耗时">
-          耗时 {duration(run)}
+      </time>
+      {elapsed !== '—' && (
+        <span title="包含 Agent 准备、测试执行和报告回传的整轮耗时">
+          整轮耗时 {elapsed}
         </span>
       )}
-      <span className="font-mono" title={run.id}>
-        {run.id}
-      </span>
       <span>{triggerLabel(run)}</span>
       {run.dryRun && <span>Dry run</span>}
       {run.withChaos && <span>故障演练</span>}
+      <code className="wrap-anywhere">{run.id}</code>
     </div>
   );
+}
+
+export function VerificationCommitRange({
+  run,
+}: {
+  run: VerificationRunRecord;
+}) {
+  if (!run.commitFrom && !run.commitTo) return null;
+  return (
+    <span
+      className="inline-flex flex-wrap items-center gap-1.5"
+      title={`${run.commitFrom || '—'} → ${run.commitTo || '—'}`}
+    >
+      <GitCommitHorizontal className="size-3.5 shrink-0" />
+      本轮提交范围
+      <code>
+        {run.commitFrom.slice(0, 8) || '—'} → {run.commitTo.slice(0, 8) || '—'}
+      </code>
+    </span>
+  );
+}
+
+export function VerificationSessionButton({
+  sessionId,
+  onOpenSession,
+}: {
+  sessionId: string;
+  onOpenSession: (id: string) => void;
+}) {
+  return sessionId ? (
+    <Button
+      size="sm"
+      variant="outline"
+      onClick={() => onOpenSession(sessionId)}
+    >
+      <Bot /> Agent 会话
+    </Button>
+  ) : null;
 }
 
 type FailureSummaryRow = {
@@ -282,36 +302,6 @@ function failureSummaryRows(
   return { caseRows, gateRows, rows: [...caseRows, ...gateRows] };
 }
 
-type RunSectionProps = {
-  title: string;
-  description?: ReactNode;
-  action?: ReactNode;
-  children: ReactNode;
-};
-export function VerificationSection({
-  title,
-  description,
-  action,
-  children,
-}: RunSectionProps) {
-  return (
-    <section className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-4 @lg:px-5">
-        <div>
-          <h2 className="text-sm font-semibold">{title}</h2>
-          {description && (
-            <div className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              {description}
-            </div>
-          )}
-        </div>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
-
 export function VerificationEmpty({
   icon: Icon = History,
   title,
@@ -334,17 +324,11 @@ export function VerificationEmpty({
   );
 }
 
-export function VerificationMetrics({
-  run,
-  embedded = false,
-}: {
-  run: VerificationRunRecord;
-  embedded?: boolean;
-}) {
+export function VerificationMetrics({ run }: { run: VerificationRunRecord }) {
   if (run.executionJson?.test_protocol !== undefined) {
     const parsed = parseVerificationProtocol(run.executionJson.test_protocol);
     return parsed.value ? (
-      <ProtocolSummary protocol={parsed.value} embedded={embedded} />
+      <ProtocolSummary protocol={parsed.value} />
     ) : (
       <p
         role="alert"
@@ -362,20 +346,14 @@ export function VerificationMetrics({
       !row.failed_iterations,
   ).length;
   return (
-    <div
-      className={
-        embedded
-          ? 'text-xs text-muted-foreground'
-          : 'rounded-xl border border-border bg-card p-4'
-      }
-    >
-      <p className={embedded ? '' : 'text-sm font-medium'}>
+    <div className="rounded-lg bg-muted/40 px-3 py-3 text-xs text-muted-foreground">
+      <p className="font-medium text-foreground">
         {rows.length
           ? `已回传 ${rows.length} 条执行记录 · 实际通过 ${passing} 条`
           : '未收到执行明细'}
       </p>
       <p className="mt-1 text-xs text-muted-foreground">
-        无应验矩阵和有效观察窗口报告，不推算覆盖率。
+        此记录仅提供已回传用例的结果。
       </p>
     </div>
   );
@@ -526,7 +504,7 @@ export function VerificationHistory({
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full whitespace-nowrap text-left text-sm">
-            <thead className="bg-muted/65 text-xs text-muted-foreground">
+            <thead className="bg-muted/40 text-xs text-muted-foreground">
               <tr>
                 <th scope="col" className="px-5 py-2.5 font-medium">
                   运行
@@ -547,7 +525,7 @@ export function VerificationHistory({
             </thead>
             <tbody className="divide-y divide-border">
               {runs.map((run) => (
-                <tr key={run.id} className="hover:bg-muted/45">
+                <tr key={run.id} className="hover:bg-muted/30">
                   <td className="px-5 py-3">
                     <p className="font-medium">
                       {runStage(run)}
@@ -559,7 +537,7 @@ export function VerificationHistory({
                     </p>
                     <p className="mt-0.5 text-xs text-muted-foreground">
                       {formatTime(run.startedAt || run.createdAt)} ·{' '}
-                      <span className="font-mono">{run.id.slice(0, 8)}</span>
+                      <code>{run.id}</code>
                     </p>
                   </td>
                   <td className="px-3 py-3">
@@ -575,10 +553,10 @@ export function VerificationHistory({
                     <Button
                       variant="ghost"
                       size="sm"
-                      aria-label={`查看运行 ${run.id.slice(0, 8)} 详情`}
+                      aria-label={`查看运行 ${run.id} 详情`}
                       onClick={() => onSelect(run)}
                     >
-                      详情 <ArrowRight />
+                      查看详情 <ArrowRight />
                     </Button>
                   </td>
                 </tr>
@@ -595,14 +573,19 @@ export function VerificationFailureOverview({
   run,
   protocol,
   onShowFailures,
-  onShowTriage,
+  compact = false,
 }: {
   run: VerificationRunRecord;
   protocol?: VerificationProtocol;
   onShowFailures?: () => void;
-  onShowTriage?: () => void;
+  compact?: boolean;
 }) {
-  const { caseRows, gateRows, rows } = failureSummaryRows(run, protocol);
+  const titleId = useId();
+  const { caseRows, gateRows, rows } = failureSummaryRows(
+    run,
+    protocol ??
+      parseVerificationProtocol(run.executionJson?.test_protocol).value,
+  );
   const visibleRows = rows.slice(0, 8);
   const hiddenCount = rows.length - visibleRows.length;
   const conclusion = compactText(
@@ -612,15 +595,21 @@ export function VerificationFailureOverview({
   const triageRunning = run.triageStatus === 'running';
   const rawFallback = compactText(run.errorMessage, 360);
   const fallback = /^Failed oracle checks:/i.test(rawFallback)
-    ? `验证工具检测到 ${gateRows.length || '多'} 项门禁未通过；具体失败 Case 和门禁摘要如下。`
+    ? `验证工具检测到 ${gateRows.length || '多'} 项门禁未通过。`
     : rawFallback;
 
   return (
     <section
-      className="min-w-0 overflow-hidden rounded-xl border border-destructive/25 bg-card shadow-sm"
-      aria-labelledby="verification-failure-overview-title"
+      className="min-w-0 overflow-hidden rounded-xl border border-destructive/25 bg-card"
+      aria-labelledby={titleId}
     >
-      <div className="border-b border-destructive/15 bg-destructive/[0.045] px-4 py-4 @lg:px-5">
+      <div
+        className={cn(
+          'bg-destructive/5',
+          !compact && 'border-b border-destructive/15',
+          verificationSectionPadding,
+        )}
+      >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -628,10 +617,7 @@ export function VerificationFailureOverview({
                 <CircleAlert className="size-4" />
               </span>
               <div>
-                <h2
-                  id="verification-failure-overview-title"
-                  className="text-sm font-semibold"
-                >
+                <h2 id={titleId} className="text-sm font-semibold">
                   本次运行失败
                 </h2>
                 <p className="mt-0.5 text-xs text-muted-foreground">
@@ -646,22 +632,17 @@ export function VerificationFailureOverview({
           <div className="flex flex-wrap gap-2">
             {onShowFailures && (
               <Button size="sm" variant="outline" onClick={onShowFailures}>
-                查看失败 Case
+                查看失败用例
               </Button>
             )}
-            {(run.triageReport || conclusion) && (
+            {!compact && (run.triageReport || conclusion) && (
               <Button
                 size="sm"
                 variant="outline"
                 onClick={() =>
-                  onShowTriage
-                    ? onShowTriage()
-                    : document
-                        .getElementById('verification-ai-triage')
-                        ?.scrollIntoView({
-                          behavior: 'smooth',
-                          block: 'start',
-                        })
+                  document
+                    .getElementById('verification-ai-triage')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
                 }
               >
                 <Stethoscope /> 查看完整 AI 排障
@@ -683,73 +664,97 @@ export function VerificationFailureOverview({
               (triageRunning
                 ? 'Agent 正在结合失败 Case、门禁和运行证据分析根因，完成后会自动更新这里。'
                 : fallback ||
-                  '验证工具已判定本轮失败，暂未收到可展示的根因摘要。请查看下方失败项和运行证据。')}
+                  '验证工具已判定本轮失败，暂未收到根因摘要，可查看本轮运行证据。')}
           </p>
         </div>
       </div>
-      {visibleRows.length > 0 ? (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-left text-xs">
-            <caption className="sr-only">本轮失败 Case 与门禁摘要</caption>
-            <thead className="bg-muted/45 text-muted-foreground">
-              <tr>
-                <th scope="col" className="w-20 px-5 py-2.5 font-medium">
-                  类型
-                </th>
-                <th scope="col" className="px-3 py-2.5 font-medium">
-                  失败项
-                </th>
-                <th scope="col" className="px-3 py-2.5 font-medium">
-                  场景
-                </th>
-                <th scope="col" className="w-[42%] px-5 py-2.5 font-medium">
-                  简要原因
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
+      {!compact &&
+        (visibleRows.length > 0 ? (
+          <div>
+            <ul
+              aria-label="本轮失败用例与门禁摘要"
+              className="divide-y divide-border @3xl:hidden"
+            >
               {visibleRows.map((row) => (
-                <tr key={row.key} className="align-top">
-                  <td className="px-5 py-3">
-                    <span
-                      className={cn(
-                        'inline-flex rounded-md px-2 py-0.5 font-medium',
-                        row.kind === 'Case'
-                          ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
-                          : 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300',
-                      )}
-                    >
+                <li key={row.key} className={verificationSectionPadding}>
+                  <p className="flex items-baseline gap-2 text-xs font-medium wrap-anywhere">
+                    <span className="shrink-0 text-muted-foreground">
                       {row.kind}
                     </span>
-                  </td>
-                  <th
-                    scope="row"
-                    className="max-w-72 px-3 py-3 font-medium wrap-anywhere"
-                  >
                     {row.name}
-                  </th>
-                  <td className="max-w-72 px-3 py-3 text-muted-foreground wrap-anywhere">
-                    {row.context || '—'}
-                  </td>
-                  <td className="px-5 py-3 leading-5 wrap-anywhere">
+                  </p>
+                  {row.context && (
+                    <p className="mt-1 text-xs wrap-anywhere text-muted-foreground">
+                      {row.context}
+                    </p>
+                  )}
+                  <p className="mt-2 text-xs leading-5 wrap-anywhere">
                     {row.summary}
-                  </td>
-                </tr>
+                  </p>
+                </li>
               ))}
-            </tbody>
-          </table>
-          {hiddenCount > 0 && (
-            <p className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
-              这里先展示前 8 项，另有 {hiddenCount}{' '}
-              项失败记录。完整列表和证据见下方“结果与用例”。
-            </p>
-          )}
-        </div>
-      ) : (
-        <p className="px-5 py-4 text-xs text-muted-foreground">
-          执行节点未回传逐项失败明细，请继续查看门禁判定、日志和 Agent 会话。
-        </p>
-      )}
+            </ul>
+            <table className="hidden w-full table-fixed text-left text-xs @3xl:table">
+              <caption className="sr-only">本轮失败 Case 与门禁摘要</caption>
+              <thead className="bg-muted/45 text-muted-foreground">
+                <tr>
+                  <th scope="col" className="w-20 px-5 py-2.5 font-medium">
+                    类型
+                  </th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">
+                    失败项
+                  </th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">
+                    场景
+                  </th>
+                  <th scope="col" className="w-[42%] px-5 py-2.5 font-medium">
+                    简要原因
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {visibleRows.map((row) => (
+                  <tr key={row.key} className="align-top">
+                    <td className="px-5 py-3">
+                      <span
+                        className={cn(
+                          'inline-flex rounded-md px-2 py-0.5 font-medium',
+                          row.kind === 'Case'
+                            ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
+                            : 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300',
+                        )}
+                      >
+                        {row.kind}
+                      </span>
+                    </td>
+                    <th
+                      scope="row"
+                      className="max-w-72 px-3 py-3 font-medium wrap-anywhere"
+                    >
+                      {row.name}
+                    </th>
+                    <td className="max-w-72 px-3 py-3 text-muted-foreground wrap-anywhere">
+                      {row.context || '—'}
+                    </td>
+                    <td className="px-5 py-3 leading-5 wrap-anywhere">
+                      {row.summary}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {hiddenCount > 0 && (
+              <p className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
+                这里先展示前 8 项，另有 {hiddenCount}{' '}
+                项失败记录。完整结果见下方「测试用例」和「验收与证据」。
+              </p>
+            )}
+          </div>
+        ) : (
+          <p className="px-5 py-4 text-xs text-muted-foreground">
+            执行节点未回传逐项失败明细，请继续查看门禁判定、日志和 Agent 会话。
+          </p>
+        ))}
     </section>
   );
 }
@@ -796,17 +801,8 @@ export function VerificationRunDetail({
         <ArrowLeft /> 返回运行记录
       </Button>
       <VerificationSection
-        title={`运行详情 · ${runStage(run)}`}
-        description={
-          <>
-            <span title={run.id} className="font-mono">
-              {run.id}
-            </span>{' '}
-            · {formatTime(run.startedAt || run.createdAt)} · {triggerLabel(run)}
-            {run.dryRun && ' · Dry run'}
-            {run.withChaos && ' · 故障演练'}
-          </>
-        }
+        title="运行详情"
+        description={<VerificationRunMeta run={run} />}
         action={
           <div className="flex flex-wrap items-center gap-2">
             {active && (
@@ -819,37 +815,27 @@ export function VerificationRunDetail({
                 <Square /> 停止运行
               </Button>
             )}
-            {run.sessionId && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => onOpenSession(run.sessionId)}
-              >
-                打开 Agent 会话 <ArrowUpRight />
-              </Button>
-            )}
+            <VerificationSessionButton
+              sessionId={run.sessionId}
+              onOpenSession={onOpenSession}
+            />
           </div>
         }
       >
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3 text-xs text-muted-foreground">
-          <VerificationStatus status={run.status} />
-          {run.finishedAt && (
-            <span title="平台运行记录的起止时间，包含 Agent 准备、报告回传和同步">
-              平台整轮耗时 {duration(run)}
-            </span>
-          )}
-          {(run.commitFrom || run.commitTo) && (
-            <span
-              className="inline-flex items-center gap-1.5 font-mono"
-              title={`${run.commitFrom || '—'} → ${run.commitTo || '—'}`}
-            >
-              <GitCommitHorizontal className="size-3.5" />
-              {run.commitFrom.slice(0, 8) || '—'} →{' '}
-              {run.commitTo.slice(0, 8) || '—'}
-            </span>
-          )}
-          {active && <span>报告将在执行节点回传后显示。</span>}
-        </div>
+        {(run.commitFrom ||
+          run.commitTo ||
+          active ||
+          run.status === 'passed') && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-xs text-muted-foreground @lg:px-5">
+            <VerificationCommitRange run={run} />
+            {run.status === 'passed' && (
+              <span>
+                {run.advanceCursor ? '本轮已推进游标' : '本轮未推进游标'}
+              </span>
+            )}
+            {active && <span>等待执行节点回传报告</span>}
+          </div>
+        )}
         {run.errorMessage && run.status !== 'failed' && (
           <div className="flex items-start gap-2 border-t border-destructive/15 bg-destructive/5 px-5 py-3 text-sm wrap-anywhere text-destructive">
             <CircleAlert className="mt-0.5 size-4 shrink-0" />
@@ -890,15 +876,15 @@ export function VerificationRunDetail({
         <TabsList
           aria-label="运行详情内容"
           variant="line"
-          className="h-11 w-full max-w-full justify-start overflow-x-auto border-b border-border"
+          className="w-full justify-start gap-0 overflow-x-auto border-b border-border p-0 group-data-[orientation=horizontal]/tabs:h-10"
         >
-          <TabsTrigger value="results" className="flex-none px-4">
+          <TabsTrigger value="results" className={verificationTabClass}>
             验收与证据
           </TabsTrigger>
           <TabsTrigger
             ref={coverageTabRef}
             value="coverage"
-            className="flex-none px-4"
+            className={verificationTabClass}
           >
             覆盖与建议
             {(protocol?.plan.coverage.skipped?.length ?? 0) > 0 && (
@@ -907,11 +893,15 @@ export function VerificationRunDetail({
               </span>
             )}
           </TabsTrigger>
-          <TabsTrigger value="process" className="flex-none px-4">
+          <TabsTrigger value="process" className={verificationTabClass}>
             执行过程
           </TabsTrigger>
         </TabsList>
-        <TabsContent value="results" keepMounted className="space-y-4">
+        <TabsContent
+          value="results"
+          keepMounted
+          className="flex flex-col gap-4"
+        >
           <VerificationGateChecks run={run} />
           {run.stage !== 'monitor' && generic && (
             <Foldout title="完整应验矩阵与覆盖证据">
@@ -939,7 +929,11 @@ export function VerificationRunDetail({
               </Foldout>
             ))}
         </TabsContent>
-        <TabsContent value="coverage" keepMounted className="space-y-4">
+        <TabsContent
+          value="coverage"
+          keepMounted
+          className="flex flex-col gap-4"
+        >
           {generic && (
             <VerificationProtocolCoverage
               value={run.executionJson.test_protocol}
@@ -1086,7 +1080,11 @@ export function VerificationRunDetail({
             </VerificationSection>
           )}
         </TabsContent>
-        <TabsContent value="process" keepMounted className="space-y-4">
+        <TabsContent
+          value="process"
+          keepMounted
+          className="flex flex-col gap-4"
+        >
           {relatedChanges.provenance.length > 0 && (
             <Foldout
               title={`版本来源与参考 · ${relatedChanges.provenance.length}`}

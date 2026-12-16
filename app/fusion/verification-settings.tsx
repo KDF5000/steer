@@ -21,6 +21,7 @@ import type {
   VerificationSuiteRecord,
 } from '@/lib/steer-client';
 import { cn } from '@/lib/utils';
+import { verificationSectionPadding } from './verification-ui';
 import { VerificationCapabilities } from './verification-protocol';
 import {
   parseVerificationProfile,
@@ -369,7 +370,9 @@ export function VerificationSettings({
             />
           </SettingsSection>
 
-          <section className="min-w-0 space-y-4 px-5 py-5 @3xl:px-6">
+          <section
+            className={cn(verificationSectionPadding, 'min-w-0 space-y-4')}
+          >
             <div>
               <h3 className="flex items-center gap-2 text-sm font-semibold">
                 <Settings2 className="size-4 text-primary" /> 环境与授权
@@ -460,7 +463,7 @@ export function VerificationSettings({
           )}
         </fieldset>
       </div>
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-muted px-5 py-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-muted/40 px-4 py-3 @lg:px-5">
         {feedback && (
           <p
             role={feedback.error ? 'alert' : 'status'}
@@ -517,7 +520,12 @@ function SettingsSection({
   children: ReactNode;
 }) {
   return (
-    <section className="grid gap-4 px-5 py-5 @3xl:grid-cols-[minmax(0,0.85fr)_minmax(0,2fr)] @3xl:gap-8 @3xl:px-6">
+    <section
+      className={cn(
+        verificationSectionPadding,
+        'grid gap-4 @3xl:grid-cols-[minmax(0,0.85fr)_minmax(0,2fr)] @3xl:gap-8',
+      )}
+    >
       <div>
         <h3 className="flex items-center gap-2 text-sm font-semibold">
           <Icon className="size-4 text-primary" />
