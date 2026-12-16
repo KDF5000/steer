@@ -22,6 +22,10 @@ import type {
 } from '@/lib/steer-client';
 import { cn } from '@/lib/utils';
 import { VerificationCapabilities } from './verification-protocol';
+import {
+  parseVerificationProfile,
+  VerificationProfileEditor,
+} from './verification-profile-editor';
 
 export type VerificationResources = {
   agents: AgentRecord[];
@@ -154,20 +158,16 @@ export function VerificationSettings({
   );
 
   async function save() {
-    let profileJson: Record<string, unknown>;
-    try {
-      const parsed: unknown = JSON.parse(draft.profile.trim() || '{}');
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-        throw new Error();
-      profileJson = parsed as Record<string, unknown>;
-    } catch {
-      setAdvancedOpen(true);
+    const parsed = parseVerificationProfile(draft.profile);
+    if (!parsed.ok) {
       setFeedback({
         error: true,
-        text: '运行参数必须是有效的 JSON 对象，例如 {}。',
+        text: parsed.error,
       });
+      document.getElementById(fieldId('profile'))?.focus();
       return;
     }
+    const profileJson = parsed.value;
     if (!draft.name.trim() || !draft.agentId) {
       setFeedback({ error: true, text: '请填写套件名称并选择执行 Agent。' });
       return;
@@ -302,7 +302,12 @@ export function VerificationSettings({
                 '被测仓 Git 地址',
                 'git@example.com:team/service.git',
               )}
-              {textField('targetBranch', '目标分支', 'main')}
+              {textField(
+                'targetBranch',
+                '目标分支',
+                'main',
+                '日常验证填写跟踪分支；每轮开始时解析并记录实际提交。',
+              )}
             </div>
             {textField(
               'verificationRepoUrl',
@@ -364,6 +369,28 @@ export function VerificationSettings({
             />
           </SettingsSection>
 
+          <section className="min-w-0 space-y-4 px-5 py-5 @3xl:px-6">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-semibold">
+                <Settings2 className="size-4 text-primary" /> 环境与授权
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                编辑 Profile JSON，配置测试环境、SDK
+                矩阵与操作授权。具体字段由所选 Skill 校验。
+              </p>
+            </div>
+            <VerificationProfileEditor
+              id={fieldId('profile')}
+              value={draft.profile}
+              onChange={(value) => update('profile', value)}
+              disabled={pending}
+            />
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Case 和运行流程由 Skill
+              管理。日常运行使用验证仓最新版本；仅在复现指定版本时设置资产引用。凭证使用引用，不填写密钥或令牌。
+            </p>
+          </section>
+
           <details
             open={advancedOpen}
             onToggle={(event) => onAdvancedToggle(event.currentTarget)}
@@ -372,7 +399,7 @@ export function VerificationSettings({
             <summary className="flex cursor-pointer list-none items-center gap-2.5 px-5 py-4 text-sm font-medium outline-offset-[-4px] hover:bg-muted/60 [&::-webkit-details-marker]:hidden">
               <Settings2 className="size-4 text-muted-foreground" /> 高级适配
               <span className="ml-auto hidden text-xs font-normal text-muted-foreground @lg:inline">
-                项目与运行参数
+                关联项目
               </span>
               <ChevronDown className="ml-auto size-4 text-muted-foreground group-open:rotate-180 @lg:ml-0" />
             </summary>
@@ -400,21 +427,6 @@ export function VerificationSettings({
                     </option>
                   ))}
                 </select>
-              </VerificationField>
-
-              <VerificationField
-                label="环境与授权（Profile JSON）"
-                htmlFor={fieldId('profile')}
-                hint="填写环境、SDK 矩阵及操作授权；Case、时长、构建和报告路径由 Skill 管理。凭证使用引用，不填写密钥或令牌。"
-              >
-                <textarea
-                  id={fieldId('profile')}
-                  rows={5}
-                  className="w-full rounded-lg border border-input bg-muted/40 p-3 font-mono text-xs leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/25"
-                  value={draft.profile}
-                  onChange={(event) => update('profile', event.target.value)}
-                  spellCheck={false}
-                />
               </VerificationField>
             </div>
           </details>
