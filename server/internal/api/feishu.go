@@ -111,15 +111,13 @@ func (m *integrationManager) start(parent context.Context, id string) {
 	if err != nil || !item.Enabled || item.Provider != "feishu" {
 		return
 	}
-	secret, err := m.server.decryptCredential(item.EncryptedCredentials)
+	apiClient, wsClient, err := m.server.feishuClients(item)
 	if err != nil {
 		m.setError(id, err)
 		return
 	}
 	_ = m.server.store.SetIntegrationStatus(context.Background(), id, "connecting", false, nil)
 
-	apiClient := lark.NewClient(item.ExternalAppID, secret, lark.WithLogLevel(larkcore.LogLevelWarn))
-	wsClient := newFeishuWSClient(item.ExternalAppID, secret)
 	// Require an explicit bot mention for every group message, including
 	// existing topics. Direct chats do not require mentions.
 	requireMention := true
@@ -179,14 +177,12 @@ func (m *integrationManager) start(parent context.Context, id string) {
 	m.mu.Unlock()
 }
 
-func newFeishuWSClient(appID, appSecret string) *larkws.Client {
+func newFeishuWSClient(appID, appSecret string, options ...larkws.ClientOption) *larkws.Client {
 	eventHandler := larkdispatcher.NewEventDispatcher("", "")
-	return larkws.NewClient(
-		appID,
-		appSecret,
+	return larkws.NewClient(appID, appSecret, append([]larkws.ClientOption{
 		larkws.WithEventHandler(eventHandler),
 		larkws.WithLogLevel(larkcore.LogLevelWarn),
-	)
+	}, options...)...)
 }
 
 func (m *integrationManager) integrationByID(ctx context.Context, id string) (store.WorkspaceIntegration, error) {

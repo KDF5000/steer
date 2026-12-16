@@ -355,7 +355,7 @@ func TestFeishuIntegrationManagement(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
 	}
-	if !created.SecretConfigured || created.Status != "disabled" {
+	if !created.SecretConfigured || created.Status != "disabled" || created.AuthMethod != store.FeishuAuthAppSecret {
 		t.Fatalf("unexpected integration: %+v", created)
 	}
 	if created.StreamReplies {
@@ -530,6 +530,24 @@ func TestFeishuIntegrationManagement(t *testing.T) {
 		if err != nil || len(items) != 1 || items[0].StreamReplies != enabled {
 			t.Fatalf("unrelated update changed stream setting: %+v, %v", items, err)
 		}
+	}
+
+	payload, _ = json.Marshal(integrationInput{
+		Name: created.Name, AppID: appID, AgentID: agent.ID, ProjectID: &project.ID,
+		AuthMethod: store.FeishuAuthClientAssertion,
+	})
+	req = httptest.NewRequest(http.MethodPut, "/api/v1/integrations/"+created.ID, strings.NewReader(string(payload)))
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusOK {
+		t.Fatalf("switch to keyless = %d: %s", response.Code, response.Body.String())
+	}
+	stored, err = st.WorkspaceIntegration(context.Background(), wid, created.ID)
+	if err != nil || stored.AuthMethod != store.FeishuAuthClientAssertion || stored.SecretConfigured || len(stored.EncryptedCredentials) != 0 {
+		t.Fatalf("keyless mode or secret removal did not persist: %v", err)
+	}
+	if _, err := st.IntegrationConversation(context.Background(), created.ID, "group-chat", "thread:active"); err != nil {
+		t.Fatalf("switching authentication reset the conversation: %v", err)
 	}
 
 	req = httptest.NewRequest(http.MethodDelete, "/api/v1/integrations/"+created.ID, nil)

@@ -45,12 +45,37 @@ webhook bots cannot receive and reply to conversations through this integration.
    public callback URL is needed.
 5. Publish the application and make it available to the intended users.
 6. In Steer, open **Settings → Integrations → Connect Feishu**, enter the App
-   ID and App Secret, and select the Agent and an optional default Project.
+   ID, select **App Secret** or **Client Assertion (keyless)**, and select the
+   Agent and an optional default Project. App Secret mode requires the App
+   Secret from the Feishu developer console.
 
 The status changes from `connecting` to `connected` after Feishu accepts the
 long connection. Configuration or permission failures appear on the same
 settings row. Use **Reconnect** after changing settings in the developer
 console.
+
+### ByteDance Client Assertion
+
+For keyless authentication, register and enable the App ID against the
+deployment's service PSM in TSP. See the
+[Feishu migration SOP](https://bytedance.larkoffice.com/wiki/F0vOwhcxAi5zWqkHmzScvJU6n3U).
+Steer uses `fsopen.bytedance.net` for both WebSocket bootstrap and OpenAPI
+in this mode.
+
+Build the adapter from `deploy/feishu-tsp` in an environment with access to
+the internal Go modules (`GOPRIVATE=code.byted.org go build -o steer-feishu-tsp .`).
+Install or mount the binary in the `steer-server` container and set
+`STEER_FEISHU_ASSERTION_PROVIDER` to its absolute path there. Provide
+`LOAD_SERVICE_PSM` and the workload credentials in that same container through
+the deployment's TSP configuration. The adapter defaults to the CN production
+site and the ByteDance runtime and accepts `TSP_ENV` and `TSP_RUNTIME_ENV`
+overrides. For local integration tests, follow the SOP's DevBox instructions.
+
+The adapter receives the Feishu audience as its only argument. Standard output
+is a JSON object with `value` and optional `targetInfo` (`targetService` and
+`targetPrefix`). Steer requests the assertion at runtime and does not store it
+with the integration. Saving an integration in keyless mode removes any
+previously saved App Secret for that bot.
 
 ## Conversation behavior
 

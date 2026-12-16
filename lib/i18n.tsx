@@ -934,6 +934,19 @@ const zhCN: Record<string, string> = {
   'Bind this chat or thread': '绑定当前单聊或话题',
   'Feishu App ID': '飞书 App ID',
   'Feishu App Secret': '飞书 App Secret',
+  'Feishu authentication method': '飞书认证方式',
+  'Client Assertion (keyless)': 'Client Assertion（无密钥）',
+  'Enter the App ID and select the authentication method enabled for this Feishu app.':
+    '填写 App ID，并选择此飞书应用已启用的认证方式。',
+  'Keyless authentication uses the Steer server’s TSP identity. The App ID must be registered against that identity.':
+    '无密钥认证使用 Steer 服务端的 TSP 身份。请先将 App ID 与该身份绑定。',
+  'App Secret cannot be used with Client Assertion.':
+    'Client Assertion 模式无需填写 App Secret。',
+  'Invalid Feishu authentication method.': '不支持此飞书认证方式。',
+  'Feishu Client Assertion provider is not configured; set STEER_FEISHU_ASSERTION_PROVIDER on steer-server':
+    'Steer 服务端尚未配置飞书无密钥认证，请设置 STEER_FEISHU_ASSERTION_PROVIDER。',
+  'Feishu Client Assertion provider is not executable':
+    'Steer 服务端的飞书无密钥认证程序无法执行。',
   'Integration name': '集成名称',
   'Shown only in Steer': '仅用于 Steer 内部识别',
   'e.g. Engineering assistant': '例如：研发助手',

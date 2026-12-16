@@ -174,6 +174,7 @@ import {
   type SkillRecord,
   type WorkspaceGitStatus,
   type WorkspaceAPIKeyRecord,
+  type FeishuAuthMethod,
   type WorkspaceIntegrationRecord,
   type WorkspaceSettingsRecord,
   type WorkspaceRecord,
@@ -7849,6 +7850,8 @@ function SystemSettingsView({
     useState<WorkspaceIntegrationRecord | null>(null);
   const [integrationName, setIntegrationName] = useState('Feishu bot');
   const [integrationAppID, setIntegrationAppID] = useState('');
+  const [integrationAuthMethod, setIntegrationAuthMethod] =
+    useState<FeishuAuthMethod>('app_secret');
   const [integrationSecret, setIntegrationSecret] = useState('');
   const [integrationAgentID, setIntegrationAgentID] = useState('');
   const [integrationProjectID, setIntegrationProjectID] = useState('');
@@ -7869,6 +7872,11 @@ function SystemSettingsView({
   const [poolNodeHMACSecret, setPoolNodeHMACSecret] = useState('');
   const [deletingIntegration, setDeletingIntegration] =
     useState<WorkspaceIntegrationRecord | null>(null);
+  const integrationUsesSecret = integrationAuthMethod === 'app_secret';
+  const hasSavedIntegrationSecret =
+    editingIntegration?.secretConfigured &&
+    editingIntegration.appId.toLowerCase() ===
+      integrationAppID.trim().toLowerCase();
   const selected = agents.find((agent) => agent.id === settings?.systemAgentId);
   const selectedIntegrationAgent = agents.find(
     (agent) => agent.id === integrationAgentID,
@@ -7977,6 +7985,7 @@ function SystemSettingsView({
     setEditingIntegration(item || null);
     setIntegrationName(item?.name || 'Feishu bot');
     setIntegrationAppID(item?.appId || '');
+    setIntegrationAuthMethod(item?.authMethod || 'app_secret');
     setIntegrationSecret('');
     setIntegrationAgentID(item?.agentId || agents[0]?.id || '');
     setIntegrationProjectID(item?.projectId || '');
@@ -7997,7 +8006,8 @@ function SystemSettingsView({
       const input = {
         name: integrationName.trim(),
         appId: integrationAppID.trim(),
-        ...(integrationSecret.trim()
+        authMethod: integrationAuthMethod,
+        ...(integrationUsesSecret && integrationSecret.trim()
           ? { appSecret: integrationSecret.trim() }
           : {}),
         agentId: integrationAgentID,
@@ -8071,6 +8081,7 @@ function SystemSettingsView({
       const saved = await steer.updateIntegration(item.id, {
         name: item.name,
         appId: item.appId,
+        authMethod: item.authMethod,
         agentId: item.agentId,
         projectId: item.projectId,
         executionMode: item.executionMode || 'fixed',
@@ -8553,7 +8564,7 @@ function SystemSettingsView({
                   <strong>{t('Bot configuration')}</strong>
                   <span>
                     {t(
-                      'Enter the credentials from the Feishu developer console.',
+                      'Enter the App ID and select the authentication method enabled for this Feishu app.',
                     )}
                   </span>
                 </div>
@@ -8587,31 +8598,73 @@ function SystemSettingsView({
                     autoComplete="off"
                   />
                 </label>
-                <label aria-label={t('Feishu App Secret')}>
-                  <span className="ws-integration-field-label">
-                    <span>{t('Feishu App Secret')}</span>
-                    {editingIntegration?.secretConfigured && (
-                      <small className="is-configured">{t('Configured')}</small>
-                    )}
-                  </span>
-                  <input
-                    required={!editingIntegration?.secretConfigured}
-                    type="password"
-                    value={integrationSecret}
-                    onChange={(event) =>
-                      setIntegrationSecret(event.target.value)
-                    }
-                    placeholder={
-                      editingIntegration?.secretConfigured ? '************' : ''
-                    }
-                    title={
-                      editingIntegration?.secretConfigured
-                        ? t('Leave blank to keep the current secret')
-                        : undefined
-                    }
-                    autoComplete="new-password"
-                  />
+                <label>
+                  {t('Feishu authentication method')}
+                  <Select
+                    value={integrationAuthMethod}
+                    onValueChange={(method) => {
+                      if (
+                        method === 'app_secret' || method === 'client_assertion'
+                      ) {
+                        setIntegrationAuthMethod(method);
+                        setIntegrationSecret('');
+                      }
+                    }}
+                  >
+                    <SelectTrigger
+                      className="ws-integration-select"
+                      aria-label={t('Feishu authentication method')}
+                    >
+                      <span>
+                        {t(
+                          integrationUsesSecret
+                            ? 'App Secret'
+                            : 'Client Assertion (keyless)',
+                        )}
+                      </span>
+                    </SelectTrigger>
+                    <SelectContent className="ws-select-popup">
+                      <SelectItem value="app_secret">{t('App Secret')}</SelectItem>
+                      <SelectItem value="client_assertion">
+                        {t('Client Assertion (keyless)')}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
                 </label>
+                {integrationUsesSecret && (
+                  <label aria-label={t('Feishu App Secret')}>
+                    <span className="ws-integration-field-label">
+                      <span>{t('Feishu App Secret')}</span>
+                      {hasSavedIntegrationSecret && (
+                        <small className="is-configured">{t('Configured')}</small>
+                      )}
+                    </span>
+                    <input
+                      required={!hasSavedIntegrationSecret}
+                      type="password"
+                      value={integrationSecret}
+                      onChange={(event) =>
+                        setIntegrationSecret(event.target.value)
+                      }
+                      placeholder={
+                        hasSavedIntegrationSecret ? '************' : ''
+                      }
+                      title={
+                        hasSavedIntegrationSecret
+                          ? t('Leave blank to keep the current secret')
+                          : undefined
+                      }
+                      autoComplete="new-password"
+                    />
+                  </label>
+                )}
+                {!integrationUsesSecret && (
+                  <p className="ws-integration-project-note">
+                    {t(
+                      'Keyless authentication uses the Steer server’s TSP identity. The App ID must be registered against that identity.',
+                    )}
+                  </p>
+                )}
               </div>
             </section>
             <section className="ws-integration-panel">
@@ -9235,7 +9288,8 @@ function SystemSettingsView({
                   !integrationName.trim() ||
                   !integrationAppID.trim() ||
                   !integrationAgentID ||
-                  (!editingIntegration?.secretConfigured &&
+                  (integrationUsesSecret &&
+                    !hasSavedIntegrationSecret &&
                     !integrationSecret.trim())
                 }
               >

@@ -71,12 +71,15 @@ export type IntegrationPreloadRepo = {
   subdir?: string;
 };
 
+export type FeishuAuthMethod = 'app_secret' | 'client_assertion';
+
 export type WorkspaceIntegrationRecord = {
   id: string;
   workspaceId: string;
   provider: 'feishu';
   name: string;
   appId: string;
+  authMethod?: FeishuAuthMethod;
   secretConfigured: boolean;
   agentId: string;
   projectId: string | null;
@@ -96,6 +99,7 @@ export type WorkspaceIntegrationRecord = {
 export type FeishuIntegrationInput = {
   name: string;
   appId: string;
+  authMethod?: FeishuAuthMethod;
   appSecret?: string;
   agentId: string;
   projectId?: string | null;

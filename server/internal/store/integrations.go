@@ -16,12 +16,18 @@ type IntegrationPreloadRepo struct {
 	Subdir string `json:"subdir,omitempty"`
 }
 
+const (
+	FeishuAuthAppSecret       = "app_secret"
+	FeishuAuthClientAssertion = "client_assertion"
+)
+
 type WorkspaceIntegration struct {
 	ID                   string                   `json:"id"`
 	WorkspaceID          string                   `json:"workspaceId"`
 	Provider             string                   `json:"provider"`
 	Name                 string                   `json:"name"`
 	ExternalAppID        string                   `json:"appId"`
+	AuthMethod           string                   `json:"authMethod"`
 	EncryptedCredentials []byte                   `json:"-"`
 	SecretConfigured     bool                     `json:"secretConfigured"`
 	AgentID              string                   `json:"agentId"`
@@ -65,12 +71,12 @@ type IntegrationEvent struct {
 	LastError         *string
 }
 
-const integrationColumns = `id,workspace_id,provider,name,external_app_id,encrypted_credentials,agent_id,project_id,enabled,status,last_error,last_connected_at,created_by_user_id,created_at,updated_at,stream_replies,allowed_runtime_ids,execution_mode,preload_repos,default_model`
+const integrationColumns = `id,workspace_id,provider,name,external_app_id,encrypted_credentials,agent_id,project_id,enabled,status,last_error,last_connected_at,created_by_user_id,created_at,updated_at,stream_replies,allowed_runtime_ids,execution_mode,preload_repos,default_model,auth_method`
 
 func scanIntegration(row pgx.Row) (WorkspaceIntegration, error) {
 	var item WorkspaceIntegration
 	var preloadRaw []byte
-	err := row.Scan(&item.ID, &item.WorkspaceID, &item.Provider, &item.Name, &item.ExternalAppID, &item.EncryptedCredentials, &item.AgentID, &item.ProjectID, &item.Enabled, &item.Status, &item.LastError, &item.LastConnectedAt, &item.CreatedByUserID, &item.CreatedAt, &item.UpdatedAt, &item.StreamReplies, &item.AllowedRuntimeIDs, &item.ExecutionMode, &preloadRaw, &item.DefaultModel)
+	err := row.Scan(&item.ID, &item.WorkspaceID, &item.Provider, &item.Name, &item.ExternalAppID, &item.EncryptedCredentials, &item.AgentID, &item.ProjectID, &item.Enabled, &item.Status, &item.LastError, &item.LastConnectedAt, &item.CreatedByUserID, &item.CreatedAt, &item.UpdatedAt, &item.StreamReplies, &item.AllowedRuntimeIDs, &item.ExecutionMode, &preloadRaw, &item.DefaultModel, &item.AuthMethod)
 	if item.AllowedRuntimeIDs == nil {
 		item.AllowedRuntimeIDs = []string{}
 	}
@@ -83,7 +89,7 @@ func scanIntegration(row pgx.Row) (WorkspaceIntegration, error) {
 	if item.PreloadRepos == nil {
 		item.PreloadRepos = []IntegrationPreloadRepo{}
 	}
-	item.SecretConfigured = len(item.EncryptedCredentials) > 0
+	item.SecretConfigured = item.AuthMethod == FeishuAuthAppSecret && len(item.EncryptedCredentials) > 0
 	return item, err
 }
 
@@ -144,8 +150,11 @@ func (s *Store) CreateWorkspaceIntegration(ctx context.Context, item WorkspaceIn
 		preload = []IntegrationPreloadRepo{}
 	}
 	preloadJSON, _ := json.Marshal(preload)
-	return scanIntegration(s.pool.QueryRow(ctx, `INSERT INTO workspace_integrations(id,workspace_id,provider,name,external_app_id,encrypted_credentials,agent_id,project_id,enabled,status,created_by_user_id,stream_replies,allowed_runtime_ids,execution_mode,preload_repos,default_model) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING `+integrationColumns,
-		item.ID, item.WorkspaceID, item.Provider, item.Name, item.ExternalAppID, item.EncryptedCredentials, item.AgentID, item.ProjectID, item.Enabled, item.Status, item.CreatedByUserID, item.StreamReplies, allowed, mode, preloadJSON, item.DefaultModel))
+	if item.AuthMethod == "" {
+		item.AuthMethod = FeishuAuthAppSecret
+	}
+	return scanIntegration(s.pool.QueryRow(ctx, `INSERT INTO workspace_integrations(id,workspace_id,provider,name,external_app_id,encrypted_credentials,agent_id,project_id,enabled,status,created_by_user_id,stream_replies,allowed_runtime_ids,execution_mode,preload_repos,default_model,auth_method) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING `+integrationColumns,
+		item.ID, item.WorkspaceID, item.Provider, item.Name, item.ExternalAppID, item.EncryptedCredentials, item.AgentID, item.ProjectID, item.Enabled, item.Status, item.CreatedByUserID, item.StreamReplies, allowed, mode, preloadJSON, item.DefaultModel, item.AuthMethod))
 }
 
 func (s *Store) UpdateWorkspaceIntegration(ctx context.Context, item WorkspaceIntegration) (WorkspaceIntegration, error) {
@@ -162,8 +171,8 @@ func (s *Store) UpdateWorkspaceIntegration(ctx context.Context, item WorkspaceIn
 		preload = []IntegrationPreloadRepo{}
 	}
 	preloadJSON, _ := json.Marshal(preload)
-	updated, err := scanIntegration(s.pool.QueryRow(ctx, `UPDATE workspace_integrations SET name=$3,external_app_id=$4,encrypted_credentials=$5,agent_id=$6,project_id=$7,enabled=$8,status=$9,stream_replies=$10,allowed_runtime_ids=$11,execution_mode=$12,preload_repos=$13,default_model=$14,last_error=NULL,updated_at=now() WHERE workspace_id=$1 AND id=$2 RETURNING `+integrationColumns,
-		item.WorkspaceID, item.ID, item.Name, item.ExternalAppID, item.EncryptedCredentials, item.AgentID, item.ProjectID, item.Enabled, item.Status, item.StreamReplies, allowed, mode, preloadJSON, item.DefaultModel))
+	updated, err := scanIntegration(s.pool.QueryRow(ctx, `UPDATE workspace_integrations SET name=$3,external_app_id=$4,encrypted_credentials=$5,agent_id=$6,project_id=$7,enabled=$8,status=$9,stream_replies=$10,allowed_runtime_ids=$11,execution_mode=$12,preload_repos=$13,default_model=$14,auth_method=$15,last_error=NULL,updated_at=now() WHERE workspace_id=$1 AND id=$2 RETURNING `+integrationColumns,
+		item.WorkspaceID, item.ID, item.Name, item.ExternalAppID, item.EncryptedCredentials, item.AgentID, item.ProjectID, item.Enabled, item.Status, item.StreamReplies, allowed, mode, preloadJSON, item.DefaultModel, item.AuthMethod))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return WorkspaceIntegration{}, ErrNotFound
 	}

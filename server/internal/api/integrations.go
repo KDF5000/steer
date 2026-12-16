@@ -14,6 +14,7 @@ type integrationInput struct {
 	Name              string                         `json:"name"`
 	AppID             string                         `json:"appId"`
 	AppSecret         string                         `json:"appSecret"`
+	AuthMethod        string                         `json:"authMethod"`
 	AgentID           string                         `json:"agentId"`
 	ProjectID         *string                        `json:"projectId"`
 	DefaultModel      *string                        `json:"defaultModel"`
@@ -151,13 +152,7 @@ func (s *Server) validateIntegrationInput(r *http.Request, input *integrationInp
 			return nil, taskRequestError{Status: http.StatusBadRequest, Message: message}
 		}
 	}
-	if input.AppSecret == "" {
-		if existing == nil {
-			return nil, taskRequestError{Status: http.StatusBadRequest, Message: "appSecret is required"}
-		}
-		return existing.EncryptedCredentials, nil
-	}
-	return s.encryptCredential(input.AppSecret)
+	return s.feishuIntegrationCredentials(input, existing)
 }
 
 func normalizePreloadRepoPath(raw string) string {
@@ -193,7 +188,7 @@ func (s *Server) createFeishuIntegration(w http.ResponseWriter, r *http.Request)
 	}
 	created, err := s.store.CreateWorkspaceIntegration(r.Context(), store.WorkspaceIntegration{
 		WorkspaceID: s.workspace(r), Provider: "feishu", Name: input.Name, ExternalAppID: input.AppID,
-		EncryptedCredentials: credentials, AgentID: input.AgentID, ProjectID: input.ProjectID, DefaultModel: value(input.DefaultModel),
+		AuthMethod: input.AuthMethod, EncryptedCredentials: credentials, AgentID: input.AgentID, ProjectID: input.ProjectID, DefaultModel: value(input.DefaultModel),
 		ExecutionMode: input.ExecutionMode, AllowedRuntimeIDs: input.AllowedRuntimeIDs, PreloadRepos: input.PreloadRepos,
 		Enabled: enabled, Status: status, CreatedByUserID: userFromContext(r.Context()).ID,
 		StreamReplies: input.StreamReplies != nil && *input.StreamReplies,
@@ -230,6 +225,7 @@ func (s *Server) updateIntegration(w http.ResponseWriter, r *http.Request) {
 	}
 	bindingChanged := existing.ExternalAppID != input.AppID || existing.AgentID != input.AgentID || existing.ExecutionMode != input.ExecutionMode
 	existing.Name, existing.ExternalAppID, existing.EncryptedCredentials = input.Name, input.AppID, credentials
+	existing.AuthMethod = input.AuthMethod
 	existing.AgentID, existing.ProjectID, existing.Enabled = input.AgentID, input.ProjectID, enabled
 	existing.ExecutionMode = input.ExecutionMode
 	existing.DefaultModel = value(input.DefaultModel)
@@ -292,7 +288,12 @@ func (s *Server) reconnectIntegration(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "Enable the integration before reconnecting."})
 		return
 	}
-	if s.credentialCipher == nil {
+	if item.AuthMethod == store.FeishuAuthClientAssertion {
+		if _, err := configuredFeishuAssertionProvider(); err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+			return
+		}
+	} else if s.credentialCipher == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Credential encryption is not configured."})
 		return
 	}
