@@ -62,6 +62,7 @@ export function VerificationTriage({
 
   return (
     <section
+      id="verification-ai-triage"
       className="min-w-0 overflow-hidden rounded-xl border border-border bg-card"
       aria-label="AI 排障"
     >

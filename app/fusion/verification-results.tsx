@@ -17,6 +17,7 @@ import {
   LoaderCircle,
   ShieldCheck,
   Square,
+  Stethoscope,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { VerificationRunRecord } from '@/lib/steer-client';
@@ -31,7 +32,7 @@ import {
   VerificationProtocolResults,
   VerificationProtocolCoverage,
 } from './verification-protocol';
-import { parseVerificationProtocol } from '@/lib/verification-contract';
+import { parseVerificationProtocol, type VerificationProtocol } from '@/lib/verification-contract';
 
 const statuses: Record<string, { label: string; tone: string }> = {
   idle: { label: '待运行', tone: 'bg-muted text-muted-foreground' },
@@ -129,6 +130,108 @@ function duration(run: VerificationRunRecord) {
   ]
     .filter(Boolean)
     .join(' ');
+}
+
+type FailureSummaryRow = {
+  key: string;
+  kind: 'Case' | '门禁';
+  name: string;
+  context: string;
+  summary: string;
+};
+
+const compactText = (value: string | undefined, limit = 220) => {
+  const text = (value ?? '')
+    .replace(/[`*_>#|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length > limit ? `${text.slice(0, limit).trim()}…` : text;
+};
+
+function failureSummaryRows(
+  run: VerificationRunRecord,
+  protocol?: VerificationProtocol,
+) {
+  const caseRows: FailureSummaryRow[] = protocol
+    ? protocol.results
+        .filter((row) => row.status === 'failed' || row.status === 'error')
+        .map((row) => {
+          const stage =
+            protocol.manifest.stages.find((item) => item.id === row.stage_id)
+              ?.label ?? row.stage_id;
+          const dimensions = Object.entries(row.dimensions).map(
+            ([id, value]) => {
+              const label =
+                protocol.manifest.dimensions.find((item) => item.id === id)
+                  ?.label ?? id;
+              return `${label}：${value}`;
+            },
+          );
+          return {
+            key: `case-${row.id}`,
+            kind: 'Case' as const,
+            name: row.title || row.case_id,
+            context: [stage, ...dimensions].filter(Boolean).join(' · '),
+            summary:
+              compactText(row.error) ||
+              (row.status === 'error' ? '执行异常' : '验证结果未通过'),
+          };
+        })
+    : (run.executionJson?.cases ?? [])
+        .filter(
+          (row) =>
+            row.status === 'failed' ||
+            row.status === 'error' ||
+            (row.failed_iterations ?? 0) > 0,
+        )
+        .map((row, index) => ({
+          key: `case-${row.id || row.case_id}-${index}`,
+          kind: 'Case' as const,
+          name: row.title || row.case_id || row.id,
+          context: [row.sdk, row.meta_mode, row.pool, row.execution_phase]
+            .filter(Boolean)
+            .join(' · '),
+          summary:
+            compactText(row.error_message) ||
+            ((row.failed_iterations ?? 0) > 0
+              ? `${row.failed_iterations} 次迭代失败`
+              : '验证结果未通过'),
+        }));
+  const checks = run.verdictJson?.checks ?? [];
+  const failedChecks = checks.filter(
+    (check) =>
+      check.blocking !== false &&
+      check.status !== 'pass' &&
+      check.status !== 'passed' &&
+      check.status !== 'skip' &&
+      check.status !== 'observe',
+  );
+  const knownChecks = new Set(checks.map((check) => check.name));
+  const gateRows: FailureSummaryRow[] = [
+    ...failedChecks.map((check, index) => ({
+      key: `gate-${check.name}-${index}`,
+      kind: '门禁' as const,
+      name: check.name,
+      context: '最终判定',
+      summary:
+        compactText(check.detail) ||
+        `期望 ${String(check.expected || '通过')}，实际 ${
+          Array.isArray(check.actual)
+            ? `${check.actual.length} 项异常`
+            : String(check.actual ?? '未采集')
+        }`,
+    })),
+    ...(run.verdictJson?.failed_checks ?? [])
+      .filter((name) => !knownChecks.has(name))
+      .map((name) => ({
+        key: `gate-${name}`,
+        kind: '门禁' as const,
+        name,
+        context: '最终判定',
+        summary: '门禁未通过，详细判定见下方结果。',
+      })),
+  ];
+  return { caseRows, gateRows, rows: [...caseRows, ...gateRows] };
 }
 
 type RunSectionProps = {
@@ -428,6 +531,155 @@ export function VerificationHistory({
   );
 }
 
+function VerificationFailureOverview({
+  run,
+  protocol,
+}: {
+  run: VerificationRunRecord;
+  protocol?: VerificationProtocol;
+}) {
+  const { caseRows, gateRows, rows } = failureSummaryRows(run, protocol);
+  const visibleRows = rows.slice(0, 8);
+  const hiddenCount = rows.length - visibleRows.length;
+  const conclusion = compactText(
+    run.triageJson?.root_cause || run.triageReport,
+    520,
+  );
+  const triageRunning = run.triageStatus === 'running';
+  const rawFallback = compactText(run.errorMessage, 360);
+  const fallback = /^Failed oracle checks:/i.test(rawFallback)
+    ? `验证工具检测到 ${gateRows.length || '多'} 项门禁未通过；具体失败 Case 和门禁摘要如下。`
+    : rawFallback;
+
+  return (
+    <section
+      className="min-w-0 overflow-hidden rounded-xl border border-destructive/25 bg-card shadow-sm"
+      aria-labelledby="verification-failure-overview-title"
+    >
+      <div className="border-b border-destructive/15 bg-destructive/[0.045] px-4 py-4 @lg:px-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="grid size-8 shrink-0 place-items-center rounded-full bg-destructive/10 text-destructive">
+                <CircleAlert className="size-4" />
+              </span>
+              <div>
+                <h2
+                  id="verification-failure-overview-title"
+                  className="text-sm font-semibold"
+                >
+                  本次运行失败
+                </h2>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {caseRows.length > 0
+                    ? `${caseRows.length} 个失败 Case`
+                    : '未收到失败 Case 明细'}
+                  {gateRows.length > 0 &&
+                    ` · ${gateRows.length} 项门禁未通过`}
+                </p>
+              </div>
+            </div>
+          </div>
+          {(run.triageReport || conclusion) && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                document
+                  .getElementById('verification-ai-triage')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }
+            >
+              <Stethoscope /> 查看完整 AI 排障
+            </Button>
+          )}
+        </div>
+        <div className="mt-4 rounded-lg border border-destructive/15 bg-background/80 px-4 py-3.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-destructive">
+            <Stethoscope className="size-3.5" />
+            {conclusion
+              ? 'AI 根因摘要'
+              : triageRunning
+                ? 'AI 正在分析失败原因'
+                : '失败原因'}
+          </div>
+          <p className="mt-2 max-w-[110ch] text-sm leading-7 wrap-anywhere">
+            {conclusion ||
+              (triageRunning
+                ? 'Agent 正在结合失败 Case、门禁和运行证据分析根因，完成后会自动更新这里。'
+                : fallback ||
+                  '验证工具已判定本轮失败，暂未收到可展示的根因摘要。请查看下方失败项和运行证据。')}
+          </p>
+        </div>
+      </div>
+      {visibleRows.length > 0 ? (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px] text-left text-xs">
+            <caption className="sr-only">本轮失败 Case 与门禁摘要</caption>
+            <thead className="bg-muted/45 text-muted-foreground">
+              <tr>
+                <th scope="col" className="w-20 px-5 py-2.5 font-medium">
+                  类型
+                </th>
+                <th scope="col" className="px-3 py-2.5 font-medium">
+                  失败项
+                </th>
+                <th scope="col" className="px-3 py-2.5 font-medium">
+                  场景
+                </th>
+                <th scope="col" className="w-[42%] px-5 py-2.5 font-medium">
+                  简要原因
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {visibleRows.map((row) => (
+                <tr key={row.key} className="align-top">
+                  <td className="px-5 py-3">
+                    <span
+                      className={cn(
+                        'inline-flex rounded-md px-2 py-0.5 font-medium',
+                        row.kind === 'Case'
+                          ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
+                          : 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300',
+                      )}
+                    >
+                      {row.kind}
+                    </span>
+                  </td>
+                  <th
+                    scope="row"
+                    className="max-w-72 px-3 py-3 font-medium wrap-anywhere"
+                  >
+                    {row.name}
+                  </th>
+                  <td className="max-w-72 px-3 py-3 text-muted-foreground wrap-anywhere">
+                    {row.context || '—'}
+                  </td>
+                  <td className="px-5 py-3 leading-5 wrap-anywhere">
+                    {row.summary}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {hiddenCount > 0 && (
+            <p className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
+              这里先展示前 8 项，另有 {hiddenCount}{' '}
+              项失败记录。完整列表和证据见下方“结果与用例”。
+            </p>
+          )}
+        </div>
+      ) : (
+        <p className="px-5 py-4 text-xs text-muted-foreground">
+          执行节点未回传逐项失败明细，请继续查看门禁判定、日志和 Agent
+          会话。
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function VerificationRunDetail({
   run,
   busy,
@@ -518,13 +770,14 @@ export function VerificationRunDetail({
           )}
           {active && <span>报告将在执行节点回传后显示。</span>}
         </div>
-        {run.errorMessage && (
+        {run.errorMessage && run.status !== 'failed' && (
           <div className="flex items-start gap-2 border-t border-destructive/15 bg-destructive/5 px-5 py-3 text-sm wrap-anywhere text-destructive">
             <CircleAlert className="mt-0.5 size-4 shrink-0" />
             {run.errorMessage}
           </div>
         )}
       </VerificationSection>
+      {run.status === 'failed' && <VerificationFailureOverview run={run} protocol={protocol} />}
       {protocol && <ProtocolSummary protocol={protocol} />}
       <Tabs
         value={detailTab}
