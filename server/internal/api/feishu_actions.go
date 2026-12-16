@@ -48,13 +48,24 @@ func (m *integrationManager) feishuModelRuntime(ctx context.Context, integration
 	if err != nil {
 		return controlplane.Runtime{}, agent, store.Session{}, err
 	}
+	agent = feishuAgentWithDefaultModel(agent, integration.DefaultModel)
 	var session store.Session
-	runtimeID := value(agent.RuntimeID)
 	if snapshot.ConversationID != "" {
 		session, err = m.server.store.Session(ctx, integration.WorkspaceID, snapshot.ConversationID)
 		if err != nil {
 			return controlplane.Runtime{}, agent, session, err
 		}
+	}
+	if integration.ExecutionMode == "pool" {
+		nodes, err := m.server.workspaceNodes(ctx, integration.WorkspaceID)
+		if err != nil {
+			return controlplane.Runtime{}, agent, session, err
+		}
+		runtime, err := feishuPoolModelRuntime(nodes, agent.RuntimeProvider, integration.AllowedRuntimeIDs)
+		return runtime, agent, session, err
+	}
+	runtimeID := value(agent.RuntimeID)
+	if snapshot.ConversationID != "" {
 		if session.ExecutionRuntimeID != nil {
 			physical, resolveErr := m.server.physicalRuntimeID(ctx, integration.WorkspaceID, *session.ExecutionRuntimeID)
 			if resolveErr != nil {
@@ -314,14 +325,8 @@ func (m *integrationManager) handleFeishuCardAction(ctx context.Context, integra
 		if model == feishuDefaultOption {
 			model = ""
 		}
-		if model != "" {
-			found := false
-			for _, option := range feishuModelOptions(runtime) {
-				found = found || option.ID == model
-			}
-			if !found {
-				return fmt.Errorf("所选模型已不可用，请重新发送 /model")
-			}
+		if model != "" && !feishuRuntimeHasModel(runtime, model) {
+			return fmt.Errorf("所选模型已不可用，请重新发送 /model")
 		}
 		if action == "choose_model" {
 			return patchFeishuCard(ctx, client, card.MessageID, feishuModelCard(token, runtime, agent, model, "", true))
@@ -347,7 +352,7 @@ func (m *integrationManager) handleFeishuCardAction(ctx context.Context, integra
 		}
 		label := model
 		if label == "" {
-			label = "Agent 默认"
+			label = "机器人默认"
 		}
 		effortLabel := effort
 		if effortLabel == "" {

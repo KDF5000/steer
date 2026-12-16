@@ -335,11 +335,12 @@ func (s *Server) submitConversationTask(ctx context.Context, wid string, in chat
 		return submittedTask{}, false, taskRequestError{Status: http.StatusConflict, Message: "conversation Agent changed; reload before delegating"}
 	}
 	switchedAgent := session.AgentID != agent.ID || value(session.ExecutionRuntimeID) != value(executionRuntimeID)
-	modelOverride, model := conversationModel(session, agent, in.Model, delegated)
+	modelAgent := feishuAgentWithDefaultModel(agent, in.BotDefaultModel)
+	modelOverride, model := conversationModel(session, modelAgent, in.Model, delegated)
 	if len(model) > 256 || strings.ContainsAny(model, "\r\n\x00") {
 		return submittedTask{}, false, taskRequestError{Status: http.StatusBadRequest, Message: "Invalid model name"}
 	}
-	reasoningEffort := conversationEffort(session, agent, in.Model, in.ReasoningEffort, delegated)
+	reasoningEffort := conversationEffort(session, modelAgent, in.Model, in.ReasoningEffort, delegated)
 	if reasoningEffort != nil {
 		if err := s.validateReasoningEffort(ctx, wid, physicalRuntimeID, model, *reasoningEffort); err != nil {
 			return submittedTask{}, false, err

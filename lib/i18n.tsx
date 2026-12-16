@@ -909,6 +909,16 @@ const zhCN: Record<string, string> = {
   'Connect a Feishu app bot to an Agent and choose an optional default Project.':
     '将飞书机器人绑定到 Agent，并可选择默认项目。',
   'Default Project': '默认项目',
+  'Bot default model': '机器人默认模型',
+  'Only models supported by every selected Pool Runtime are listed.':
+    '仅列出所选机器池 Runtime 共同支持的模型。',
+  'Feishu /model overrides this setting for the current chat or topic.':
+    '飞书 /model 可覆盖当前私聊或话题的模型。',
+  '{model} (unavailable)': '{model}（不可用）',
+  'Default model is not available on the selected Runtime.':
+    '所选 Runtime 不支持此默认模型。',
+  'Default model must be available on every selected Pool Runtime.':
+    '默认模型必须受机器池中每个所选 Runtime 支持。',
   'No default Project': '不设置默认项目',
   'Chat Project bindings take priority over the default Project.':
     '聊天中单独绑定的项目优先于默认项目。',

@@ -889,6 +889,7 @@ func (m *integrationManager) executeFeishuTaskMessage(item feishuQueuedTask) {
 		Prompt:            prompt,
 		ProjectID:         selectedProjectID,
 		Model:             conversation.ModelOverride,
+		BotDefaultModel:   integration.DefaultModel,
 		ReasoningEffort:   conversation.ReasoningEffort,
 		IdempotencyKey:    "feishu:" + eventID,
 		ExecutionMode:     integration.ExecutionMode,

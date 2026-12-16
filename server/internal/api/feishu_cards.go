@@ -424,7 +424,15 @@ func feishuModelOptions(runtime controlplane.Runtime) []controlplane.RuntimeMode
 }
 
 func feishuModelCard(token string, runtime controlplane.Runtime, agent store.Agent, model, effort string, confirm bool) string {
-	models := []feishuElement{feishuOption("跟随 Agent 默认模型", feishuDefaultOption)}
+	defaultLabel := "跟随机器人默认模型"
+	defaultModel := value(agent.Model)
+	if defaultModel == "" {
+		defaultModel = runtime.DefaultModel
+	}
+	if defaultModel != "" {
+		defaultLabel += " · " + defaultModel
+	}
+	models := []feishuElement{feishuOption(defaultLabel, feishuDefaultOption)}
 	for _, option := range feishuModelOptions(runtime) {
 		label := option.ID
 		if option.DisplayName != "" && option.DisplayName != option.ID {
@@ -437,16 +445,18 @@ func feishuModelCard(token string, runtime controlplane.Runtime, agent store.Age
 		selected = feishuDefaultOption
 	}
 	if !confirm {
+		note := "选择模型后设置 effort。更改仅作用于当前私聊或话题，保留原会话。"
+		if model != "" && !feishuRuntimeHasModel(runtime, model) {
+			selected = ""
+			note = "当前会话的模型已不在可选列表中，请重新选择。 " + note
+		}
 		menu := feishuSelect("model", "选择模型", selected, models)
 		menu["behaviors"] = feishuCallback("choose_model", token)
-		return feishuEncodeCard("选择模型", []feishuElement{feishuMarkdown("选择模型后设置 effort。更改仅作用于当前话题，保留原 session。"), menu})
+		return feishuEncodeCard("选择模型", []feishuElement{feishuMarkdown(note), menu})
 	}
 	effective := model
 	if effective == "" {
-		effective = value(agent.Model)
-	}
-	if effective == "" {
-		effective = runtime.DefaultModel
+		effective = defaultModel
 	}
 	efforts := []feishuElement{feishuOption("模型默认 effort", feishuDefaultOption)}
 	for _, option := range runtime.ModelCatalog {
@@ -468,7 +478,7 @@ func feishuModelCard(token string, runtime controlplane.Runtime, agent store.Age
 		modelLabel = "Runtime 默认"
 	}
 	if model == "" {
-		modelLabel = "Agent 默认 · " + modelLabel
+		modelLabel = "机器人默认 · " + modelLabel
 	}
 	// Include the displayed model in the submitted form. Never infer it from
 	// mutable server draft state when multiple people interact with this card.

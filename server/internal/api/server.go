@@ -732,6 +732,7 @@ type chatRequest struct {
 	IdempotencyKey    string                         `json:"idempotencyKey"`
 	Metadata          json.RawMessage                `json:"metadata"`
 	ExecutionMode     string                         `json:"-"`
+	BotDefaultModel   string                         `json:"-"`
 	AllowedRuntimeIDs []string                       `json:"-"`
 	PreloadRepos      []store.IntegrationPreloadRepo `json:"-"`
 	RoutingKey        string                         `json:"-"`

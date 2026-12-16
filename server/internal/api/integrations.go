@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/KDF5000/steer/server/internal/store"
@@ -15,6 +16,7 @@ type integrationInput struct {
 	AppSecret         string                         `json:"appSecret"`
 	AgentID           string                         `json:"agentId"`
 	ProjectID         *string                        `json:"projectId"`
+	DefaultModel      *string                        `json:"defaultModel"`
 	ExecutionMode     string                         `json:"executionMode"`
 	AllowedRuntimeIDs []string                       `json:"allowedRuntimeIds"`
 	PreloadRepos      []store.IntegrationPreloadRepo `json:"preloadRepos"`
@@ -127,6 +129,28 @@ func (s *Server) validateIntegrationInput(r *http.Request, input *integrationInp
 			input.ProjectID = &project.ID
 		}
 	}
+	model := strings.TrimSpace(value(input.DefaultModel))
+	if input.DefaultModel == nil && existing != nil {
+		model = existing.DefaultModel
+	}
+	input.DefaultModel = &model
+	if len(model) > 256 || strings.ContainsAny(model, "\r\n\x00") {
+		return nil, taskRequestError{Status: http.StatusBadRequest, Message: "Invalid default model name."}
+	}
+	if model != "" && (existing == nil || model != existing.DefaultModel || input.AgentID != existing.AgentID || mode != existing.ExecutionMode || value(input.ProjectID) != value(existing.ProjectID) || !slices.Equal(input.AllowedRuntimeIDs, existing.AllowedRuntimeIDs)) {
+		integration := store.WorkspaceIntegration{WorkspaceID: s.workspace(r), AgentID: input.AgentID, ExecutionMode: mode, AllowedRuntimeIDs: input.AllowedRuntimeIDs}
+		runtime, _, _, err := s.integrations.feishuModelRuntime(r.Context(), integration, feishuCardContext{ProjectID: value(input.ProjectID)})
+		if err != nil {
+			return nil, err
+		}
+		if !feishuRuntimeHasModel(runtime, model) {
+			message := "Default model is not available on the selected Runtime."
+			if mode == "pool" {
+				message = "Default model must be available on every selected Pool Runtime."
+			}
+			return nil, taskRequestError{Status: http.StatusBadRequest, Message: message}
+		}
+	}
 	if input.AppSecret == "" {
 		if existing == nil {
 			return nil, taskRequestError{Status: http.StatusBadRequest, Message: "appSecret is required"}
@@ -169,7 +193,7 @@ func (s *Server) createFeishuIntegration(w http.ResponseWriter, r *http.Request)
 	}
 	created, err := s.store.CreateWorkspaceIntegration(r.Context(), store.WorkspaceIntegration{
 		WorkspaceID: s.workspace(r), Provider: "feishu", Name: input.Name, ExternalAppID: input.AppID,
-		EncryptedCredentials: credentials, AgentID: input.AgentID, ProjectID: input.ProjectID,
+		EncryptedCredentials: credentials, AgentID: input.AgentID, ProjectID: input.ProjectID, DefaultModel: value(input.DefaultModel),
 		ExecutionMode: input.ExecutionMode, AllowedRuntimeIDs: input.AllowedRuntimeIDs, PreloadRepos: input.PreloadRepos,
 		Enabled: enabled, Status: status, CreatedByUserID: userFromContext(r.Context()).ID,
 		StreamReplies: input.StreamReplies != nil && *input.StreamReplies,
@@ -208,6 +232,7 @@ func (s *Server) updateIntegration(w http.ResponseWriter, r *http.Request) {
 	existing.Name, existing.ExternalAppID, existing.EncryptedCredentials = input.Name, input.AppID, credentials
 	existing.AgentID, existing.ProjectID, existing.Enabled = input.AgentID, input.ProjectID, enabled
 	existing.ExecutionMode = input.ExecutionMode
+	existing.DefaultModel = value(input.DefaultModel)
 	existing.AllowedRuntimeIDs = input.AllowedRuntimeIDs
 	existing.PreloadRepos = input.PreloadRepos
 	if input.StreamReplies != nil {

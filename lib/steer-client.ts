@@ -80,6 +80,7 @@ export type WorkspaceIntegrationRecord = {
   secretConfigured: boolean;
   agentId: string;
   projectId: string | null;
+  defaultModel: string;
   executionMode: 'fixed' | 'pool';
   allowedRuntimeIds: string[];
   preloadRepos: IntegrationPreloadRepo[];
@@ -98,6 +99,7 @@ export type FeishuIntegrationInput = {
   appSecret?: string;
   agentId: string;
   projectId?: string | null;
+  defaultModel?: string;
   executionMode?: 'fixed' | 'pool';
   allowedRuntimeIds?: string[];
   preloadRepos?: IntegrationPreloadRepo[];

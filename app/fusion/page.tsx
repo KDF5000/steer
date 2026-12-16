@@ -1304,6 +1304,7 @@ export default function Fusion() {
       label: `${node.labels?.name || node.id} / ${t(runtimeProviderName(runtime.provider))}`,
       provider: runtime.provider,
       runtimeId: runtime.id,
+      nodeId: node.id,
       models: runtime.models || [],
       defaultModel: runtime.default_model || '',
       modelCatalog: runtime.model_catalog,
@@ -7823,12 +7824,7 @@ function SystemSettingsView({
 }: {
   agents: AgentItem[];
   projects: ProjectRecord[];
-  runtimes: Array<{
-    runtimeId: string;
-    label: string;
-    provider: string;
-    nodeLabels?: Record<string, string>;
-  }>;
+  runtimes: Array<RuntimeChoice & { nodeId: string }>;
   settings: WorkspaceSettingsRecord | null;
   onSettings: (settings: WorkspaceSettingsRecord) => void;
   onNotice: (message: string) => void;
@@ -7856,6 +7852,7 @@ function SystemSettingsView({
   const [integrationSecret, setIntegrationSecret] = useState('');
   const [integrationAgentID, setIntegrationAgentID] = useState('');
   const [integrationProjectID, setIntegrationProjectID] = useState('');
+  const [integrationDefaultModel, setIntegrationDefaultModel] = useState('');
   const [integrationExecutionMode, setIntegrationExecutionMode] = useState<
     'fixed' | 'pool'
   >('fixed');
@@ -7879,6 +7876,38 @@ function SystemSettingsView({
   const selectedIntegrationProject = projects.find(
     (project) => project.id === integrationProjectID,
   );
+  const compatibleRuntimes = runtimes.filter(
+    (runtime) => runtime.provider === selectedIntegrationAgent?.runtimeProvider,
+  );
+  const fixedIntegrationRuntime = compatibleRuntimes.find(
+    (runtime) =>
+      (!selectedIntegrationAgent?.runtimeId ||
+        runtime.runtimeId === selectedIntegrationAgent.runtimeId) &&
+      (selectedIntegrationProject?.workspaceKind !== 'local' ||
+        (selectedIntegrationProject.nodeId
+          ? runtime.nodeId === selectedIntegrationProject.nodeId
+          : runtime.runtimeId === selectedIntegrationProject.runtimeId)),
+  );
+  const modelRuntimes =
+    integrationExecutionMode === 'pool'
+      ? integrationAllowedRuntimes.map((id) =>
+          compatibleRuntimes.find((runtime) => runtime.runtimeId === id),
+        )
+      : [fixedIntegrationRuntime];
+  const modelLists = modelRuntimes.map((runtime) =>
+    new Set(
+      runtime
+        ? [
+            ...runtime.models,
+            runtime.defaultModel,
+            ...(runtime.modelCatalog || []).map((model) => model.id),
+          ].filter(Boolean)
+        : [],
+    ),
+  );
+  const integrationModels = [...(modelLists[0] || [])]
+    .filter((model) => modelLists.every((list) => list.has(model)))
+    .sort((a, b) => a.localeCompare(b));
   const interfaceLanguage = settings?.interfaceLanguage || 'auto';
   const aiOutputLanguage = settings?.aiOutputLanguage || 'auto';
 
@@ -7951,6 +7980,7 @@ function SystemSettingsView({
     setIntegrationSecret('');
     setIntegrationAgentID(item?.agentId || agents[0]?.id || '');
     setIntegrationProjectID(item?.projectId || '');
+    setIntegrationDefaultModel(item?.defaultModel || '');
     setIntegrationExecutionMode(item?.executionMode || 'fixed');
     setIntegrationAllowedRuntimes(item?.allowedRuntimeIds || []);
     setIntegrationPreloadRepos(item?.preloadRepos || []);
@@ -7971,6 +8001,7 @@ function SystemSettingsView({
           ? { appSecret: integrationSecret.trim() }
           : {}),
         agentId: integrationAgentID,
+        defaultModel: integrationDefaultModel,
         projectId:
           integrationExecutionMode === 'pool'
             ? null
@@ -8682,6 +8713,43 @@ function SystemSettingsView({
                     </SelectContent>
                   </Select>
                 </label>
+                <label>
+                  {t('Bot default model')}
+                  <Select
+                    value={integrationDefaultModel || '__agent_default__'}
+                    onValueChange={(value) =>
+                      setIntegrationDefaultModel(
+                        value === '__agent_default__' ? '' : String(value || ''),
+                      )
+                    }
+                  >
+                    <SelectTrigger
+                      className="ws-integration-select"
+                      aria-label={t('Bot default model')}
+                      aria-describedby="ws-integration-model-note"
+                    >
+                      <span>
+                        {integrationDefaultModel
+                          ? integrationModels.includes(integrationDefaultModel)
+                            ? integrationDefaultModel
+                            : t('{model} (unavailable)', {
+                                model: integrationDefaultModel,
+                              })
+                          : t('Follow Agent default')}
+                      </span>
+                    </SelectTrigger>
+                    <SelectContent className="ws-select-popup">
+                      <SelectItem value="__agent_default__">
+                        {t('Follow Agent default')}
+                      </SelectItem>
+                      {integrationModels.map((model) => (
+                        <SelectItem key={model} value={model}>
+                          {model}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </label>
                 {integrationExecutionMode === 'fixed' ? (
                   <label>
                     {t('Default Project')}
@@ -8712,6 +8780,22 @@ function SystemSettingsView({
                     </Select>
                   </label>
                 ) : null}
+              </div>
+              <div className="ws-integration-section-heading">
+                <div id="ws-integration-model-note">
+                  <span>
+                    {t(
+                      'Feishu /model overrides this setting for the current chat or topic.',
+                    )}
+                  </span>
+                  {integrationExecutionMode === 'pool' && (
+                    <span>
+                      {t(
+                        'Only models supported by every selected Pool Runtime are listed.',
+                      )}
+                    </span>
+                  )}
+                </div>
               </div>
               {integrationExecutionMode === 'fixed' ? (
                 <div className="ws-integration-project-note">
