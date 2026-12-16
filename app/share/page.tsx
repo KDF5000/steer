@@ -144,9 +144,7 @@ function formatSharedDate(value: string) {
   }).format(date);
 }
 
-function sharedResponseStatus(
-  message: SharedConversation['messages'][number],
-) {
+function sharedResponseStatus(message: SharedConversation['messages'][number]) {
   const elapsed = formatElapsed(message.createdAt, message.updatedAt);
   if (!message.status) return elapsed ? `Completed in ${elapsed}` : 'Completed';
   if (message.status === 'failed')
