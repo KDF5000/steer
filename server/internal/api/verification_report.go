@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,69 @@ import (
 	"github.com/KDF5000/relay"
 	"github.com/KDF5000/steer/server/internal/store"
 )
+
+func verificationDetailsNeedRestore(run store.VerificationRun) bool {
+	if run.Status != "failed" || !strings.HasPrefix(run.ErrorMessage, "Guardian Agent verification report could not be ingested:") {
+		return false
+	}
+	var execution map[string]json.RawMessage
+	return json.Unmarshal(run.ExecutionJSON, &execution) == nil && len(execution) == 0
+}
+
+// Restore only structured details from the original deterministic failed report.
+// This never dispatches a task, changes suite state, or promotes a historical FAIL.
+func (s *Server) restoreVerificationRunDetails(ctx context.Context, run store.VerificationRun) (store.VerificationRun, error) {
+	if !verificationDetailsNeedRestore(run) {
+		return run, nil
+	}
+	release, err := s.store.TryConversationLock(ctx, run.WorkspaceID, "verification-sync:"+run.ID)
+	if errors.Is(err, store.ErrConversationBusy) {
+		return run, nil
+	}
+	if err != nil {
+		return run, err
+	}
+	defer release()
+	current, err := s.store.GetVerificationRun(ctx, run.WorkspaceID, run.ID)
+	if err != nil {
+		return run, err
+	}
+	run = current
+	if !verificationDetailsNeedRestore(run) {
+		return run, nil
+	}
+	projection, err := s.syncRelayRun(ctx, run.WorkspaceID, run.RelayRunID)
+	if err != nil {
+		return run, err
+	}
+	if !terminal(projection.Run.Status) {
+		return run, fmt.Errorf("original verification task is not terminal")
+	}
+	report, err := s.readVerificationReport(ctx, run.WorkspaceID, projection)
+	if err != nil {
+		return run, err
+	}
+	if report == nil || report.SchemaVersion != verificationReportSchema || report.RunID != run.ID {
+		return run, fmt.Errorf("original failed report identity is missing or mismatched")
+	}
+	var verdict struct {
+		Status string `json:"status"`
+	}
+	if json.Unmarshal(report.Verdict, &verdict) != nil || (verdict.Status != "fail" && verdict.Status != "failed") {
+		return run, fmt.Errorf("detail restoration requires the original deterministic FAIL")
+	}
+	triage := append(json.RawMessage(nil), run.TriageJSON...)
+	applyVerificationReport(&run, *report)
+	if len(triage) > 2 && string(triage) != "null" {
+		run.TriageJSON = triage
+	}
+	run.Status = "failed"
+	run.AdvanceCursor = false
+	if err = s.store.UpdateVerificationRun(ctx, run); err != nil {
+		return current, err
+	}
+	return run, nil
+}
 
 // verificationReport is the contract between a Guardian Agent and Steer. The
 // Agent writes it as `verification_report.json` and declares it in
@@ -342,6 +406,7 @@ func (s *Server) runVerificationWorkCycle(ctx context.Context) {
 	s.scheduleVerificationRuns(ctx)
 	s.syncPendingVerificationTriage(ctx)
 	s.syncVerificationMonitors(ctx)
+	s.syncVerificationMonitorRecoveries(ctx)
 }
 
 func (s *Server) syncActiveVerificationRuns(ctx context.Context) {
@@ -654,9 +719,42 @@ func applyVerificationReport(run *store.VerificationRun, report verificationRepo
 // readVerificationReport loads the consolidated report artifact. When the Agent
 // only uploaded the raw tool outputs, it assembles the report from those files.
 func (s *Server) readVerificationReport(ctx context.Context, wid string, projection runProjection) (*verificationReport, error) {
-	files, err := s.verificationArtifacts(ctx, wid, projection)
+	// A bounded envelope is self-contained. Large raw evidence must not block
+	// its ingestion, regardless of the order in Relay's artifact inventory.
+	files, err := s.verificationArtifactsNamed(ctx, wid, projection, []string{"verification_report.json"})
 	if err != nil {
 		return nil, err
+	}
+	if _, present := files["verification_report.json"]; present {
+		report, err := verificationReportFromFiles(files, projection.Content)
+		if err != nil || report == nil {
+			return report, err
+		}
+		if len(report.Protocol) == 0 {
+			contract, err := s.verificationArtifactsNamed(ctx, wid, projection, []string{"verification_contract.json"})
+			if err != nil {
+				return nil, err
+			}
+			report.Protocol = contract["verification_contract.json"]
+		}
+		associations, err := s.verificationArtifactsNamed(ctx, wid, projection, []string{"change_requests.json"})
+		if err != nil {
+			slog.Warn("verification optional associations unavailable", "run_id", projection.Run.ID, "error", err)
+		} else {
+			var requests []verificationChangeRequest
+			if json.Unmarshal(associations["change_requests.json"], &requests) == nil {
+				report.ChangeRequests = append(report.ChangeRequests, requests...)
+			}
+		}
+		return report, nil
+	}
+	files, err = s.verificationArtifactsNamed(ctx, wid, projection, []string{"verification_contract.json", "execution_result.json", "verdict.json", "chaos_summary.json", "infra_diff.json", "change_manifest.json"})
+	if err != nil {
+		return nil, err
+	}
+	// Optional associations also cannot block the legacy report assembly.
+	if associations, err := s.verificationArtifactsNamed(ctx, wid, projection, []string{"change_requests.json"}); err == nil {
+		files["change_requests.json"] = associations["change_requests.json"]
 	}
 	return verificationReportFromFiles(files, projection.Content)
 }
@@ -725,7 +823,15 @@ func verificationReportFromFiles(files map[string][]byte, content string) (*veri
 // verificationArtifacts returns the run's uploaded data artifacts keyed by file
 // name, bounded so a large bundle cannot exhaust server memory.
 func (s *Server) verificationArtifacts(ctx context.Context, wid string, projection runProjection) (map[string][]byte, error) {
+	return s.verificationArtifactsNamed(ctx, wid, projection, nil)
+}
+
+func (s *Server) verificationArtifactsNamed(ctx context.Context, wid string, projection runProjection, names []string) (map[string][]byte, error) {
 	out := map[string][]byte{}
+	allowed := map[string]bool{}
+	for _, name := range names {
+		allowed[name] = true
+	}
 	if s.relayHTTP == nil {
 		return out, nil
 	}
@@ -734,6 +840,9 @@ func (s *Server) verificationArtifacts(ctx context.Context, wid string, projecti
 			continue
 		}
 		name := strings.ToLower(path.Base(strings.TrimSpace(artifact.Name)))
+		if len(allowed) > 0 && !allowed[name] {
+			continue
+		}
 		switch name {
 		case "verification_contract.json", "verification_report.json", "execution_result.json", "verdict.json", "chaos_summary.json", "infra_diff.json", "change_manifest.json", "triage_report.json", "change_requests.json":
 		default:
@@ -750,6 +859,9 @@ func (s *Server) verificationArtifacts(ctx context.Context, wid string, projecti
 		}
 		if len(data) > maxReviewJSONBytes {
 			return out, fmt.Errorf("artifact %s exceeds %d bytes", name, maxReviewJSONBytes)
+		}
+		if previous, exists := out[name]; exists && !bytes.Equal(previous, data) {
+			return out, fmt.Errorf("conflicting %s artifacts", name)
 		}
 		out[name] = data
 	}
@@ -849,7 +961,7 @@ func (s *Server) syncVerificationTriage(ctx context.Context, run store.Verificat
 			report = *projection.Error
 		}
 	}
-	if files, err := s.verificationArtifacts(ctx, run.WorkspaceID, projection); err == nil {
+	if files, err := s.verificationArtifactsNamed(ctx, run.WorkspaceID, projection, []string{"triage_report.json"}); err == nil {
 		if raw, ok := files["triage_report.json"]; ok && json.Valid(raw) {
 			_ = s.store.LinkVerificationRunTriage(ctx, run.WorkspaceID, run.ID, status, run.TriageTaskID, run.TriageSessionID, report)
 			_ = s.store.UpdateVerificationRunTriageJSON(ctx, run.WorkspaceID, run.ID, raw)

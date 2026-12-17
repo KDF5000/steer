@@ -191,3 +191,34 @@ uptime. Version evidence and correctness oracles remain the Skill's responsibili
 
 关联记录不改变 Oracle 判定或游标。代码修复 MR 不能替代生成用例所需的源码与
 执行证据。旧版补测资产 MR 继续兼容展示；产物刷新保留此前关联记录。
+
+## User-triggered persistent recovery
+
+The live monitor offers recovery for a selected unhealthy or stale cohort.
+`POST /api/v1/verification/suites/{suiteId}/monitor-recoveries` accepts
+`cohortId`, the displayed `generation`, and an optional `reason`.
+`GET` on the same endpoint returns independent recovery history and Agent
+conversation links. Records use `queued/running/succeeded/failed`; they do not
+change daily verification results, freeze status, or the verified commit cursor.
+Only one recovery may run per suite. Daily runs, configuration changes and suite
+deletion wait for recovery to finish. Repeated submission for the same active
+cohort/generation returns the existing record.
+
+The Guardian uses the bound Skill on its execution node. It preserves failed
+data/logs, diagnoses the cause, verifies any current recipe proposal, gracefully
+replaces only the selected cohort, validates preserved data, and resolves handled
+incidents after health and progress are confirmed. Other cohort generations must
+remain unchanged. This action does not authorize product changes, releases or
+fault injection. Original failed records and any generation gap remain visible.
+
+Declare `monitor_recovery_report.json` and `monitor_recovery_evidence.json`
+as Relay data artifacts, each at most 256 KiB. The dispatched task specifies the
+`steer.verification.monitor-recovery.v1` and
+`steer.verification.monitor-recovery-evidence.v1` schemas. Required report checks
+are preserved evidence/data, workload readiness/progress and monitor delivery.
+Evidence includes old log/state locators, independent data assertions and at least
+two complete new-generation live samples spanning 15 seconds with increasing ops
+and zero failures for every case. Success also requires a newer authenticated
+heartbeat matching that generation, the original case inventory, unchanged peer
+generations and closure of the selected cohort's original incidents.
+An Agent's success message or process restart alone cannot confirm recovery.

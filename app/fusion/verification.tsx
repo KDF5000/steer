@@ -866,6 +866,8 @@ function SuiteWorkspace({
             key={suite.id}
             suiteId={suite.id}
             hidden={runsLoading}
+            blocked={suite.status === 'running' || (runs ?? []).some(isVerificationActive)}
+            onOpenSession={onOpenSession}
             enabled={
               (
                 suite.profileJson?.long_running as

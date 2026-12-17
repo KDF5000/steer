@@ -821,6 +821,18 @@ const streamRunEvents = (
   );
 
 export const steer = {
+  verificationMonitorRecoveries: (suiteId: string) =>
+    request<{ recoveries: import('./verification-monitor-recovery').VerificationMonitorRecoveryRecord[] }>(
+      `/verification/suites/${encodeURIComponent(suiteId)}/monitor-recoveries`,
+    ),
+  recoverVerificationMonitor: (
+    suiteId: string,
+    input: { cohortId: string; generation: string; reason: string },
+  ) =>
+    request<import('./verification-monitor-recovery').VerificationMonitorRecoveryRecord>(
+      `/verification/suites/${encodeURIComponent(suiteId)}/monitor-recoveries`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
   verificationMonitors: () =>
     request<{
       monitors: { suiteId: string; lastSeenAt: string; snapshot: unknown }[];

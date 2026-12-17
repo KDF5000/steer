@@ -1,7 +1,21 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ArrowRight, ChevronDown, LoaderCircle, RotateCcw } from 'lucide-react';
 import { steer } from '@/lib/steer-client';
+import {
+  canRecoverPersistentCohort,
+  persistentRecoveryActive,
+  persistentRecoveryLabels,
+  type VerificationMonitorRecoveryRecord,
+} from '@/lib/verification-monitor-recovery';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Textarea } from '@/components/ui/textarea';
 import {
   VerificationBadge,
   VerificationSection,
@@ -26,6 +40,7 @@ type Observation = {
     generation?: string;
     reason?: string;
     runtime?: Record<string, string>;
+    incidents?: { resolved_at?: number }[];
   }[];
   incidents?: {
     id: string;
@@ -54,10 +69,20 @@ export function PersistentObservation({
   value,
   live = false,
   stale = false,
+  recovery,
+  recovering = false,
+  recoveryBlocked = false,
+  onRecover,
+  onOpenSession,
 }: {
   value: unknown;
   live?: boolean;
   stale?: boolean;
+  recovery?: VerificationMonitorRecoveryRecord;
+  recovering?: boolean;
+  recoveryBlocked?: boolean;
+  onRecover?: (cohort: NonNullable<Observation['cohorts']>[number]) => void;
+  onOpenSession?: (sessionId: string) => void;
 }) {
   if (!value || typeof value !== 'object') return null;
   const window = value as Observation;
@@ -80,6 +105,9 @@ export function PersistentObservation({
   const sampleAt = window.window_start
     ? window.window_end
     : observation.observed_at;
+  const recoverable = cohorts.filter((cohort) =>
+    canRecoverPersistentCohort(cohort, stale, recovering || recoveryBlocked),
+  );
 
   return (
     <VerificationSection
@@ -92,7 +120,19 @@ export function PersistentObservation({
             : `最近采样 ${date(observation.observed_at)}`
       }
       action={
-        <VerificationBadge tone={statusTone}>{statusLabel}</VerificationBadge>
+        <div className="flex items-center gap-2">
+          <VerificationBadge tone={statusTone}>{statusLabel}</VerificationBadge>
+          {live && onRecover && recoverable.length === 1 && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => onRecover(recoverable[0])}
+            >
+              <RotateCcw className="size-3.5" />
+              恢复异常任务
+            </Button>
+          )}
+        </div>
       }
     >
       <div className={verificationSectionPadding}>
@@ -119,6 +159,76 @@ export function PersistentObservation({
                 </p>
               </div>
             ))}
+          </div>
+        )}
+
+        {live && recoveryBlocked && onRecover && (
+          <p className="mt-3 text-xs text-muted-foreground">
+            当前验证正在执行，完成后可恢复常驻任务。
+          </p>
+        )}
+        {live && recovery && (
+          <div
+            className="mt-4 rounded-lg border border-border bg-muted/30 px-3 py-3"
+            aria-live="polite"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-medium">
+                {persistentRecoveryActive(recovery) && (
+                  <LoaderCircle className="size-3.5 animate-spin" />
+                )}
+                最近恢复
+                <VerificationBadge
+                  tone={
+                    recovery.status === 'succeeded'
+                      ? 'success'
+                      : recovery.status === 'failed'
+                        ? 'failure'
+                        : 'pending'
+                  }
+                >
+                  {persistentRecoveryLabels[recovery.status]}
+                </VerificationBadge>
+                <span className="font-normal text-muted-foreground">
+                  {new Date(recovery.createdAt).toLocaleString()}
+                </span>
+              </div>
+              {recovery.sessionId && onOpenSession && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onOpenSession(recovery.sessionId)}
+                >
+                  查看 Agent 过程 <ArrowRight className="size-3.5" />
+                </Button>
+              )}
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {cohorts.find((cohort) => cohort.id === recovery.cohortId)
+                ?.label || recovery.cohortId}
+              {' · '}旧代次 {recovery.previousGeneration.slice(0, 12)}
+              {recovery.reportJson?.new_generation &&
+                ` → ${recovery.reportJson.new_generation.slice(0, 12)}`}
+            </p>
+            {recovery.errorMessage && (
+              <p
+                role="alert"
+                className="mt-2 text-xs leading-5 text-destructive wrap-anywhere"
+              >
+                {recovery.errorMessage}
+              </p>
+            )}
+            {recovery.summary && (
+              <p className="mt-2 whitespace-pre-wrap text-xs leading-5 wrap-anywhere">
+                {recovery.summary}
+              </p>
+            )}
+            {persistentRecoveryActive(recovery) && (
+              <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                Agent
+                将保留现场、诊断失败并恢复选中的任务；新代次通过数据和持续进度校验后才会确认恢复。
+              </p>
+            )}
           </div>
         )}
 
@@ -166,16 +276,20 @@ export function PersistentObservation({
                   <table className="w-full whitespace-nowrap text-left text-xs">
                     <thead>
                       <tr>
-                        {['任务实例', '状态', '本代启动时间', '进程代次'].map(
-                          (label) => (
-                            <th
-                              key={label}
-                              className="p-2 font-medium text-muted-foreground"
-                            >
-                              {label}
-                            </th>
-                          ),
-                        )}
+                        {[
+                          '任务实例',
+                          '状态',
+                          '本代启动时间',
+                          '进程代次',
+                          ...(onRecover ? ['操作'] : []),
+                        ].map((label) => (
+                          <th
+                            key={label}
+                            className="p-2 font-medium text-muted-foreground"
+                          >
+                            {label}
+                          </th>
+                        ))}
                       </tr>
                     </thead>
                     <tbody>
@@ -189,6 +303,25 @@ export function PersistentObservation({
                           <td className="p-2" title={c.generation}>
                             {c.generation?.slice(0, 12) || '未记录'}
                           </td>
+                          {onRecover && (
+                            <td className="p-2">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={
+                                  !canRecoverPersistentCohort(
+                                    c,
+                                    stale,
+                                    recovering || recoveryBlocked,
+                                  )
+                                }
+                                onClick={() => onRecover(c)}
+                              >
+                                <RotateCcw className="size-3.5" />
+                                恢复
+                              </Button>
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -226,10 +359,14 @@ export function VerificationMonitor({
   suiteId,
   enabled = false,
   hidden = false,
+  blocked = false,
+  onOpenSession,
 }: {
   suiteId: string;
   enabled?: boolean;
   hidden?: boolean;
+  blocked?: boolean;
+  onOpenSession?: (sessionId: string) => void;
 }) {
   const [data, setData] = useState<{
     suiteId: string;
@@ -238,6 +375,16 @@ export function VerificationMonitor({
   } | null>();
   const [error, setError] = useState('');
   const [now, setNow] = useState(0);
+  const [recoveries, setRecoveries] = useState<
+    VerificationMonitorRecoveryRecord[]
+  >([]);
+  const [recoveryError, setRecoveryError] = useState('');
+  const [recoveryLoadError, setRecoveryLoadError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [selected, setSelected] = useState<
+    NonNullable<Observation['cohorts']>[number] | null
+  >(null);
+  const [reason, setReason] = useState('');
   useEffect(() => {
     let active = true;
     const refresh = () =>
@@ -254,21 +401,146 @@ export function VerificationMonitor({
           if (active) setError('无法获取持续任务状态，不能据此确认健康。');
         });
     void refresh();
-    const timer = setInterval(refresh, 15000);
+    const refreshRecoveries = () =>
+      steer
+        .verificationMonitorRecoveries(suiteId)
+        .then((result) => {
+          if (active) {
+            setRecoveries(result.recoveries);
+            setRecoveryLoadError('');
+          }
+        })
+        .catch(() => {
+          if (active)
+            setRecoveryLoadError(
+              '无法读取恢复任务状态，暂时不能发起新的恢复。',
+            );
+        });
+    void refreshRecoveries();
+    const timer = setInterval(() => {
+      void refresh();
+      void refreshRecoveries();
+    }, 15000);
     return () => {
       active = false;
       clearInterval(timer);
     };
   }, [suiteId]);
+  async function recover() {
+    if (!selected?.generation || submitting || blocked || recoveryLoadError)
+      return;
+    setSubmitting(true);
+    setRecoveryError('');
+    try {
+      const record = await steer.recoverVerificationMonitor(suiteId, {
+        cohortId: selected.id,
+        generation: selected.generation,
+        reason: reason.trim() || '用户从平台发起常驻任务恢复',
+      });
+      setRecoveries((previous) => [
+        record,
+        ...previous.filter((item) => item.id !== record.id),
+      ]);
+      setSelected(null);
+      setReason('');
+    } catch (error) {
+      setRecoveryError(
+        error instanceof Error ? error.message : '无法发起恢复任务。',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
   if (hidden || (!error && (data === undefined || (!data && !enabled))))
     return null;
-  if (data && !error) {
+  if (data) {
     return (
-      <PersistentObservation
-        value={data.snapshot}
-        live
-        stale={now - Date.parse(data.lastSeenAt) > 120000}
-      />
+      <>
+        <PersistentObservation
+          value={data.snapshot}
+          live
+          stale={!!error || now - Date.parse(data.lastSeenAt) > 120000}
+          recovery={recoveries[0]}
+          recovering={
+            submitting ||
+            !!recoveryLoadError ||
+            recoveries.some(persistentRecoveryActive)
+          }
+          recoveryBlocked={blocked}
+          onRecover={
+            enabled
+              ? (cohort) => {
+                  setSelected(cohort);
+                  setReason('');
+                  setRecoveryError('');
+                }
+              : undefined
+          }
+          onOpenSession={onOpenSession}
+        />
+        {(error || recoveryLoadError || recoveryError) && (
+          <p role="alert" className="text-xs text-destructive">
+            {recoveryError || recoveryLoadError || error}
+          </p>
+        )}
+        <Dialog
+          open={selected !== null}
+          onOpenChange={(open) => {
+            if (!open && !submitting) setSelected(null);
+          }}
+        >
+          <DialogContent>
+            <DialogTitle>恢复常驻任务</DialogTitle>
+            <DialogDescription>
+              恢复 {selected?.label || selected?.id}。Agent
+              会先保留旧代日志和数据、诊断原因，再优雅停止该实例并启动新代；同一套件的其他实例继续运行。恢复通过后关闭已处理事件，原始失败记录保留。
+            </DialogDescription>
+            <label
+              htmlFor="monitor-recovery-reason"
+              className="text-sm font-medium"
+            >
+              恢复说明（可选）
+            </label>
+            <Textarea
+              id="monitor-recovery-reason"
+              value={reason}
+              maxLength={4096}
+              onChange={(event) => setReason(event.target.value)}
+              placeholder="补充已知原因或需要核验的修复"
+            />
+            {recoveryError && (
+              <p role="alert" className="text-xs text-destructive">
+                {recoveryError}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                disabled={submitting}
+                onClick={() => setSelected(null)}
+              >
+                取消
+              </Button>
+              <Button
+                disabled={
+                  submitting ||
+                  blocked ||
+                  !!recoveryLoadError ||
+                  recoveries.some(persistentRecoveryActive)
+                }
+                onClick={() => void recover()}
+              >
+                {submitting ? (
+                  <LoaderCircle className="size-4 animate-spin" />
+                ) : (
+                  <RotateCcw className="size-4" />
+                )}
+                交给 Agent 恢复
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      </>
     );
   }
   return (

@@ -249,6 +249,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/runs/{id}/cancel", s.cancelRun)
 	mux.HandleFunc("POST /api/v1/runs/{id}/interactions/{interactionID}/resolve", s.resolveRunApproval)
 	mux.HandleFunc("GET /api/v1/verification/monitors", s.listVerificationMonitors)
+	mux.HandleFunc("GET /api/v1/verification/suites/{id}/monitor-recoveries", s.listVerificationMonitorRecoveries)
+	mux.HandleFunc("POST /api/v1/verification/suites/{id}/monitor-recoveries", s.recoverVerificationMonitor)
 	mux.HandleFunc("POST /api/v1/verification/monitor-ingest/{id}", s.ingestVerificationMonitor)
 	mux.HandleFunc("GET /api/v1/verification/suites", s.listVerificationSuites)
 	mux.HandleFunc("POST /api/v1/verification/suites", s.createVerificationSuite)

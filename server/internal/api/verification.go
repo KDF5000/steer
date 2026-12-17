@@ -128,6 +128,11 @@ func (s *Server) createVerificationSuite(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) updateVerificationSuite(w http.ResponseWriter, r *http.Request) {
+	release, ok := s.lockVerificationSuiteChange(w, r)
+	if !ok {
+		return
+	}
+	defer release()
 	ws := s.workspace(r)
 	id := r.PathValue("id")
 	existing, err := s.store.GetVerificationSuite(r.Context(), ws, id)
@@ -201,6 +206,11 @@ func bytesTrimmed(raw json.RawMessage) []byte {
 }
 
 func (s *Server) deleteVerificationSuite(w http.ResponseWriter, r *http.Request) {
+	release, ok := s.lockVerificationSuiteChange(w, r)
+	if !ok {
+		return
+	}
+	defer release()
 	err := s.store.DeleteVerificationSuite(r.Context(), s.workspace(r), r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
 		writeVerificationError(w, http.StatusNotFound, "verification suite not found")
@@ -264,6 +274,11 @@ func (s *Server) getVerificationRun(w http.ResponseWriter, r *http.Request) {
 			run = synced
 		}
 	}
+	if verificationDetailsNeedRestore(run) {
+		if restored, restoreErr := s.restoreVerificationRunDetails(r.Context(), run); restoreErr == nil {
+			run = restored
+		}
+	}
 	writeJSON(w, http.StatusOK, run)
 }
 
@@ -286,12 +301,24 @@ func (s *Server) triggerVerificationRun(w http.ResponseWriter, r *http.Request) 
 // to the Guardian Agent. A dispatch failure is stored on the run and returned
 // as a normal result so manual and scheduled triggers surface the same state.
 func (s *Server) startVerificationRun(ctx context.Context, ws, suiteID string, body io.Reader, trigger, triggeredBy string) (store.VerificationSuite, store.VerificationRun, error) {
+	release, lockErr := s.store.TryConversationLock(ctx, ws, "verification-operation:"+suiteID)
+	if lockErr != nil {
+		return store.VerificationSuite{}, store.VerificationRun{}, taskRequestError{Status: http.StatusConflict, Message: "verification operation is being submitted; retry shortly"}
+	}
+	defer release()
 	suite, err := s.store.GetVerificationSuite(ctx, ws, suiteID)
 	if errors.Is(err, store.ErrNotFound) {
 		return suite, store.VerificationRun{}, taskRequestError{Status: http.StatusNotFound, Message: "verification suite not found"}
 	}
 	if err != nil {
 		return suite, store.VerificationRun{}, err
+	}
+	recoveries, err := s.store.VerificationMonitorRecoveries(ctx, ws, suiteID, true)
+	if err != nil {
+		return suite, store.VerificationRun{}, err
+	}
+	if len(recoveries) > 0 {
+		return suite, store.VerificationRun{}, taskRequestError{Status: http.StatusConflict, Message: "persistent task recovery is in progress; wait before starting verification"}
 	}
 	if suite.Status == "frozen" {
 		return suite, store.VerificationRun{}, taskRequestError{Status: http.StatusConflict, Message: "suite is frozen after a previous failure; unfreeze before triggering a new run"}
