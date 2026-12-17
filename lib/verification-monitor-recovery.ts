@@ -51,3 +51,28 @@ export function canRecoverPersistentCohort(
     cohort.incidents?.some((event) => !event.resolved_at) === true
   );
 }
+
+export type PersistentTask = {
+  id?: string;
+  case_id?: string;
+  title?: string;
+  meta_mode?: string;
+  running?: boolean;
+  state_ready?: boolean;
+  ready?: boolean;
+  failures?: number;
+  ops?: number;
+};
+
+export function persistentTaskState(
+  task: PersistentTask,
+  instanceStatus?: string,
+  stale = false,
+) {
+  if ((task.failures ?? 0) > 0) return 'failed';
+  if (stale || instanceStatus === 'unknown') return 'unknown';
+  if (task.running === false || instanceStatus === 'retired') return 'stopped';
+  if (task.running !== true) return 'unknown';
+  if (!(task.state_ready ?? task.ready)) return 'starting';
+  return instanceStatus === 'healthy' ? 'healthy' : 'running';
+}

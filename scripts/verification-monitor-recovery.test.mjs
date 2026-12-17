@@ -14,7 +14,11 @@ const code = ts.transpileModule(
     },
   },
 ).outputText;
-const { canRecoverPersistentCohort, persistentRecoveryActive } = await import(
+const {
+  canRecoverPersistentCohort,
+  persistentRecoveryActive,
+  persistentTaskState,
+} = await import(
   `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
 );
 test('recover failed or stale instances while preserving healthy peers', () => {
@@ -61,4 +65,53 @@ test('active recovery or missing generation disables another submission', () => 
   assert.equal(persistentRecoveryActive({ status: 'running' }), true);
   assert.equal(persistentRecoveryActive({ status: 'failed' }), false);
   assert.equal(persistentRecoveryActive({ status: 'succeeded' }), false);
+});
+
+test('task health requires readiness and a healthy instance', () => {
+  assert.equal(
+    persistentTaskState(
+      { running: true, state_ready: true, failures: 0 },
+      'healthy',
+    ),
+    'healthy',
+  );
+  assert.equal(
+    persistentTaskState({ running: true, state_ready: false }, 'healthy'),
+    'starting',
+  );
+  assert.equal(
+    persistentTaskState({ running: true, state_ready: true }, 'failed'),
+    'running',
+  );
+  assert.equal(persistentTaskState({ running: false }, 'healthy'), 'stopped');
+});
+test('missing task samples and stale heartbeats cannot imply task health', () => {
+  assert.equal(
+    persistentTaskState({ case_id: 'expected-task' }, 'healthy'),
+    'unknown',
+  );
+  assert.equal(
+    persistentTaskState({ running: true, state_ready: true }, 'healthy', true),
+    'unknown',
+  );
+  assert.equal(
+    persistentTaskState({ running: true, state_ready: true }, 'unknown'),
+    'unknown',
+  );
+});
+test('task failures remain visible without failing unrelated peer tasks', () => {
+  assert.equal(
+    persistentTaskState(
+      { running: true, state_ready: true, failures: 1 },
+      'failed',
+    ),
+    'failed',
+  );
+  assert.equal(
+    persistentTaskState(
+      { running: true, state_ready: true, failures: 0 },
+      'failed',
+    ),
+    'running',
+  );
 });

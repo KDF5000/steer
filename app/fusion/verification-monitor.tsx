@@ -6,6 +6,8 @@ import {
   canRecoverPersistentCohort,
   persistentRecoveryActive,
   persistentRecoveryLabels,
+  persistentTaskState,
+  type PersistentTask,
   type VerificationMonitorRecoveryRecord,
 } from '@/lib/verification-monitor-recovery';
 import { Button } from '@/components/ui/button';
@@ -41,6 +43,8 @@ type Observation = {
     reason?: string;
     runtime?: Record<string, string>;
     incidents?: { resolved_at?: number }[];
+    expected_cases?: string[];
+    live?: { timestamp?: number; cases?: PersistentTask[] };
   }[];
   incidents?: {
     id: string;
@@ -57,12 +61,16 @@ const statusLabels: Record<string, string> = {
   failed: '存在异常',
   unknown: '无法确认',
   starting: '启动中',
+  running: '运行中',
+  stopped: '已停止',
 };
 
 const statusTones = {
   healthy: 'success',
   failed: 'failure',
   starting: 'pending',
+  running: 'pending',
+  stopped: 'neutral',
 } as const;
 
 export function PersistentObservation({
@@ -95,6 +103,32 @@ export function PersistentObservation({
     ? 'warning'
     : (statusTones[statusKey as keyof typeof statusTones] ?? 'neutral');
   const cohorts = observation.cohorts ?? [];
+  const instanceTasks = cohorts.map((cohort) => ({
+    cohort,
+    tasks: cohort.live?.cases?.length
+      ? cohort.live.cases
+      : (cohort.expected_cases ?? []).map<PersistentTask>((id) => ({
+          id,
+          case_id: id.split('@')[0],
+          meta_mode: id.split('@')[1],
+        })),
+    stale:
+      stale ||
+      !!(
+        (observation.observed_at ?? 0) &&
+        cohort.live?.timestamp &&
+        (observation.observed_at ?? 0) - cohort.live.timestamp > 30
+      ),
+  }));
+  const taskCount = instanceTasks.reduce(
+    (count, instance) => count + instance.tasks.length,
+    0,
+  );
+  const taskKinds = new Set(
+    instanceTasks.flatMap((instance) =>
+      instance.tasks.map((task) => task.case_id || task.id),
+    ),
+  ).size;
   const incidents = [...(observation.incidents ?? [])].sort(
     (a, b) => b.timestamp - a.timestamp,
   );
@@ -152,7 +186,10 @@ export function PersistentObservation({
           <div className="grid gap-3 @lg:grid-cols-3">
             {[
               { label: '最近采样', value: date(sampleAt) },
-              { label: '常驻任务实例', value: `${cohorts.length} 个` },
+              {
+                label: '常驻任务',
+                value: `${taskKinds} 类 · ${taskCount} 项 · ${cohorts.length} 个执行实例`,
+              },
               {
                 label: '待处理事件',
                 value: `${pendingIncidents.length} 条`,
@@ -169,6 +206,101 @@ export function PersistentObservation({
                 >
                   {item.value}
                 </p>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {live && instanceTasks.length > 0 && (
+          <div className="mt-4 grid items-start gap-3 @xl:grid-cols-2">
+            {instanceTasks.map(({ cohort, tasks, stale: taskStale }) => (
+              <div
+                key={cohort.id}
+                className="min-w-0 overflow-hidden rounded-lg border border-border"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/30 px-3 py-2.5">
+                  <span className="text-xs font-medium">
+                    {cohort.label || cohort.id}
+                  </span>
+                  <VerificationBadge
+                    tone={
+                      taskStale
+                        ? 'warning'
+                        : (statusTones[
+                            cohort.status as keyof typeof statusTones
+                          ] ?? 'neutral')
+                    }
+                  >
+                    {taskStale
+                      ? '心跳超时'
+                      : (statusLabels[cohort.status ?? ''] ?? '无法确认')}
+                  </VerificationBadge>
+                </div>
+                {tasks.length ? (
+                  <ul className="divide-y divide-border">
+                    {tasks.map((task, index) => {
+                      const state = persistentTaskState(
+                        task,
+                        cohort.status,
+                        taskStale,
+                      );
+                      const name =
+                        task.title ||
+                        task.case_id ||
+                        task.id ||
+                        '任务名称未记录';
+                      const mode =
+                        task.meta_mode === 'standalone'
+                          ? '单机池'
+                          : task.meta_mode === 'distributed'
+                            ? '分布式池'
+                            : task.meta_mode;
+                      return (
+                        <li
+                          key={
+                            task.id ||
+                            `${task.case_id}:${task.meta_mode}:${index}`
+                          }
+                          className="flex items-center justify-between gap-3 px-3 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <p
+                              className="text-xs font-medium wrap-anywhere"
+                              title={task.case_id || task.id}
+                            >
+                              {name}
+                            </p>
+                            <p className="mt-1 text-[11px] text-muted-foreground">
+                              {mode || '模式未记录'}
+                              {typeof task.ops === 'number' &&
+                                ` · ${task.ops.toLocaleString()} 次操作`}
+                              {typeof task.failures === 'number' &&
+                                task.failures > 0 &&
+                                ` · ${task.failures} 次失败`}
+                            </p>
+                          </div>
+                          <VerificationBadge
+                            tone={
+                              taskStale && state !== 'failed'
+                                ? 'warning'
+                                : (statusTones[
+                                    state as keyof typeof statusTones
+                                  ] ?? 'neutral')
+                            }
+                          >
+                            {taskStale && state !== 'failed'
+                              ? '心跳超时'
+                              : (statusLabels[state] ?? '无法确认')}
+                          </VerificationBadge>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="px-3 py-3 text-xs text-muted-foreground">
+                    尚未收到任务明细，无法确认各任务状态。
+                  </p>
+                )}
               </div>
             ))}
           </div>
