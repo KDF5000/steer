@@ -26,12 +26,20 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import type { DetailResultFilter } from '@/lib/verification-detail';
 import { cn } from '@/lib/utils';
 
 type Option = { value: string; label: string };
 type Facet = { id: string; label: string; value: string; options: Option[] };
 
 const allStages = { value: '', label: '全部阶段' };
+const resultOptions = [
+  { value: '', label: '全部结果' },
+  { value: 'passed', label: '通过' },
+  { value: 'failed', label: '失败 / 执行错误' },
+  { value: 'other', label: '其他状态' },
+  { value: 'issues', label: '全部异常项' },
+];
 const anyValue = { value: '', label: '不限' };
 
 export function VerificationFilters({
@@ -43,6 +51,8 @@ export function VerificationFilters({
   facets,
   onFacet,
   onResetFacets,
+  resultFilter,
+  onResultFilter,
   issuesOnly,
   issues,
   onIssuesOnly,
@@ -56,6 +66,8 @@ export function VerificationFilters({
   facets: Facet[];
   onFacet: (id: string, value: string) => void;
   onResetFacets: () => void;
+  resultFilter?: DetailResultFilter;
+  onResultFilter?: (value: DetailResultFilter) => void;
   issuesOnly: boolean;
   issues: number;
   onIssuesOnly: (value: boolean) => void;
@@ -212,29 +224,50 @@ export function VerificationFilters({
               </PopoverContent>
             </Popover>
           )}
-          <Button
-            type="button"
-            variant="outline"
-            size="lg"
-            className={cn(
-              'gap-2 px-3',
-              issuesOnly &&
-                'border-amber-500/25 bg-amber-500/10 text-amber-800 hover:bg-amber-500/15 dark:text-amber-300',
-            )}
-            aria-pressed={issuesOnly}
-            onClick={() => onIssuesOnly(!issuesOnly)}
-          >
-            <CircleAlert
-              aria-hidden="true"
-              className={cn('size-4', !issuesOnly && 'text-muted-foreground')}
-            />
-            看异常
-            {issues > 0 && (
-              <span className="rounded-full bg-muted px-1.5 text-[11px] leading-5 tabular-nums">
-                {issues}
-              </span>
-            )}
-          </Button>
+          {onResultFilter ? (
+            <Select
+              items={resultOptions}
+              value={resultFilter || ''}
+              onValueChange={(value) =>
+                onResultFilter((value || '') as DetailResultFilter)
+              }
+            >
+              <SelectTrigger aria-label="测试结果" className="border-border">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                {resultOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              className={cn(
+                'gap-2 px-3',
+                issuesOnly &&
+                  'border-amber-500/25 bg-amber-500/10 text-amber-800 hover:bg-amber-500/15 dark:text-amber-300',
+              )}
+              aria-pressed={issuesOnly}
+              onClick={() => onIssuesOnly(!issuesOnly)}
+            >
+              <CircleAlert
+                aria-hidden="true"
+                className={cn('size-4', !issuesOnly && 'text-muted-foreground')}
+              />
+              看异常
+              {issues > 0 && (
+                <span className="rounded-full bg-muted px-1.5 text-[11px] leading-5 tabular-nums">
+                  {issues}
+                </span>
+              )}
+            </Button>
+          )}
         </div>
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">

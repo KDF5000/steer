@@ -1,7 +1,6 @@
 'use client';
 
-import { useId, useRef, useState, type ReactNode } from 'react';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { useId, useRef, type ReactNode, type Ref } from 'react';
 import {
   Activity,
   ArrowLeft,
@@ -30,7 +29,6 @@ import {
   VerificationBadge,
   VerificationSection,
   verificationSectionPadding,
-  verificationTabClass,
 } from './verification-ui';
 import { VerificationTriage } from './verification-triage';
 import { PersistentObservation } from './verification-monitor';
@@ -759,6 +757,99 @@ export function VerificationFailureOverview({
   );
 }
 
+function VerificationFailureDetail({
+  run,
+  protocol,
+  onShowFailures,
+  children,
+}: {
+  run: VerificationRunRecord;
+  protocol?: VerificationProtocol;
+  onShowFailures: () => void;
+  children: ReactNode;
+}) {
+  const title = useId();
+  const { caseRows } = failureSummaryRows(run, protocol);
+  const conclusion = compactText(
+    run.triageJson?.root_cause || run.triageReport,
+    520,
+  );
+  const fallback = /^Failed oracle checks:/i.test(run.errorMessage || '')
+    ? '验收门禁未通过，具体结果见下方门禁判定。'
+    : compactText(run.errorMessage, 360);
+  return (
+    <section
+      aria-labelledby={title}
+      className="min-w-0 overflow-hidden rounded-xl border border-destructive/25 bg-card"
+    >
+      <div className="bg-destructive/5 px-4 py-4 @lg:px-5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="grid size-7 place-items-center rounded-full bg-destructive/10 text-destructive">
+            <CircleAlert className="size-4" />
+          </span>
+          <h2 id={title} className="text-sm font-semibold">
+            本轮需要关注的问题
+          </h2>
+          {caseRows.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="ml-auto"
+              onClick={onShowFailures}
+            >
+              定位失败 Case · {caseRows.length}
+            </Button>
+          )}
+        </div>
+        <p className="mt-3 text-sm leading-6 wrap-anywhere">
+          {conclusion ||
+            (run.triageStatus === 'running'
+              ? 'AI 正在结合本轮日志与失败用例排查原因。'
+              : fallback || '尚未回传根因结论，可查看本轮门禁与执行证据。')}
+        </p>
+        {caseRows.length > 0 && (
+          <ul aria-label="失败 Case 摘要" className="mt-3 space-y-2">
+            {caseRows.slice(0, 3).map((row) => (
+              <li
+                key={row.key}
+                className="grid gap-x-4 gap-y-1 text-xs @3xl:grid-cols-[minmax(140px,1fr)_minmax(0,2fr)]"
+              >
+                <span className="font-medium wrap-anywhere">
+                  {row.name}
+                  {row.context && (
+                    <small className="ml-2 font-normal text-muted-foreground">
+                      {row.context}
+                    </small>
+                  )}
+                </span>
+                <span
+                  className="line-clamp-2 text-muted-foreground wrap-anywhere"
+                  title={row.summary}
+                >
+                  {row.summary}
+                </span>
+              </li>
+            ))}
+            {caseRows.length > 3 && (
+              <li className="text-xs text-muted-foreground">
+                另有 {caseRows.length - 3} 条失败记录，可通过上方入口查看。
+              </li>
+            )}
+          </ul>
+        )}
+      </div>
+      <details className="group/triage border-t border-destructive/15">
+        <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-xs text-muted-foreground hover:bg-muted @lg:px-5 [&::-webkit-details-marker]:hidden">
+          <Stethoscope className="size-3.5" />
+          AI 排障依据与日志
+          <ChevronDown className="ml-auto size-4 transition-transform group-open/triage:rotate-180" />
+        </summary>
+        <div className="px-4 pb-4 @lg:px-5">{children}</div>
+      </details>
+    </section>
+  );
+}
+
 export function VerificationRunDetail({
   run,
   busy,
@@ -774,9 +865,8 @@ export function VerificationRunDetail({
   onStop: () => void;
   onTriage: () => void;
 }) {
-  const [detailTab, setDetailTab] = useState('results');
   const workbench = useRef<VerificationWorkbenchHandle>(null);
-  const coverageTabRef = useRef<HTMLButtonElement>(null);
+  const coverageDetailsRef = useRef<HTMLDetailsElement>(null);
   const events = run.chaosJson?.events ?? [];
   const active = isVerificationActive(run);
   const generic = run.executionJson?.test_protocol !== undefined;
@@ -800,10 +890,14 @@ export function VerificationRunDetail({
       >
         <ArrowLeft /> 返回运行记录
       </Button>
-      <VerificationSection
-        title="运行详情"
-        description={<VerificationRunMeta run={run} />}
-        action={
+      <header className="flex min-w-0 flex-col gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-xl font-semibold">运行详情</h1>
+            <div className="mt-2">
+              <VerificationRunMeta run={run} />
+            </div>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             {active && (
               <Button
@@ -812,7 +906,8 @@ export function VerificationRunDetail({
                 disabled={busy}
                 onClick={onStop}
               >
-                <Square /> 停止运行
+                <Square />
+                停止运行
               </Button>
             )}
             <VerificationSessionButton
@@ -820,36 +915,32 @@ export function VerificationRunDetail({
               onOpenSession={onOpenSession}
             />
           </div>
-        }
-      >
-        {(run.commitFrom ||
-          run.commitTo ||
-          active ||
-          run.status === 'passed') && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-xs text-muted-foreground @lg:px-5">
-            <VerificationCommitRange run={run} />
-            {run.status === 'passed' && (
-              <span>
-                {run.advanceCursor ? '本轮已推进游标' : '本轮未推进游标'}
-              </span>
-            )}
-            {active && <span>等待执行节点回传报告</span>}
-          </div>
-        )}
+        </div>
+        <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-muted-foreground">
+          <VerificationCommitRange run={run} />
+          {run.status === 'passed' && (
+            <span>
+              {run.advanceCursor ? '本轮已推进游标' : '本轮未推进游标'}
+            </span>
+          )}
+          {active && <span>等待执行节点回传报告</span>}
+        </div>
         {run.errorMessage && run.status !== 'failed' && (
-          <div className="flex items-start gap-2 border-t border-destructive/15 bg-destructive/5 px-5 py-3 text-sm wrap-anywhere text-destructive">
-            <CircleAlert className="mt-0.5 size-4 shrink-0" />
+          <p className="text-sm text-destructive wrap-anywhere">
             {run.errorMessage}
-          </div>
+          </p>
         )}
-      </VerificationSection>
+      </header>
       {run.status === 'failed' && (
-        <VerificationFailureOverview
+        <VerificationFailureDetail
           run={run}
           protocol={protocol}
           onShowFailures={() => workbench.current?.showFailures()}
-        />
+        >
+          <VerificationTriage run={run} busy={busy} onTriage={onTriage} />
+        </VerificationFailureDetail>
       )}
+      {!active && <VerificationGateChecks run={run} />}
       {run.stage !== 'monitor' && (protocol || !generic) && (
         <VerificationDetailWorkbench
           key={run.id}
@@ -867,73 +958,32 @@ export function VerificationRunDetail({
           <VerificationChangeList changes={relatedChanges.created} />
         </VerificationSection>
       )}
-      <Tabs
-        hidden={active}
-        value={detailTab}
-        onValueChange={(value) => setDetailTab(String(value))}
-        className="gap-4"
-      >
-        <TabsList
-          aria-label="运行详情内容"
-          variant="line"
-          className="w-full justify-start gap-0 overflow-x-auto border-b border-border p-0 group-data-[orientation=horizontal]/tabs:h-10"
-        >
-          <TabsTrigger value="results" className={verificationTabClass}>
-            验收与证据
-          </TabsTrigger>
-          <TabsTrigger
-            ref={coverageTabRef}
-            value="coverage"
-            className={verificationTabClass}
-          >
-            覆盖与建议
-            {(protocol?.plan.coverage.skipped?.length ?? 0) > 0 && (
-              <span className="rounded-full bg-amber-500/10 px-1.5 text-[11px] text-amber-800 dark:text-amber-300">
-                {protocol?.plan.coverage.skipped?.length}
-              </span>
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="process" className={verificationTabClass}>
-            执行过程
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent
-          value="results"
-          keepMounted
-          className="flex flex-col gap-4"
-        >
-          <VerificationGateChecks run={run} />
-          {run.stage !== 'monitor' && generic && (
-            <Foldout title="完整应验矩阵与覆盖证据">
-              <VerificationProtocolResults
-                key={run.id}
-                onShowCoverage={() => {
-                  setDetailTab('coverage');
-                  coverageTabRef.current?.focus();
-                }}
-                value={run.executionJson.test_protocol}
-              />
+      <div hidden={active} className="flex flex-col gap-4">
+        {run.stage !== 'monitor' && generic && (
+          <Foldout title="完整应验矩阵与覆盖证据">
+            <VerificationProtocolResults
+              key={run.id}
+              onShowCoverage={() => {
+                if (coverageDetailsRef.current) {
+                  coverageDetailsRef.current.open = true;
+                  coverageDetailsRef.current.querySelector('summary')?.focus();
+                }
+              }}
+              value={run.executionJson.test_protocol}
+            />
+          </Foldout>
+        )}
+        {!active &&
+          run.status !== 'failed' &&
+          ((run.triageStatus && run.triageStatus !== 'none') ||
+            run.triageReport ||
+            Object.keys(run.triageJson ?? {}).length > 0 ||
+            run.sessionId) && (
+            <Foldout title="AI 复核与恢复分析">
+              <VerificationTriage run={run} busy={busy} onTriage={onTriage} />
             </Foldout>
           )}
-          {!active &&
-            (run.status === 'failed' ||
-              (run.triageStatus && run.triageStatus !== 'none') ||
-              run.triageReport ||
-              Object.keys(run.triageJson ?? {}).length > 0 ||
-              run.sessionId) &&
-            (run.status === 'failed' ? (
-              <VerificationTriage run={run} busy={busy} onTriage={onTriage} />
-            ) : (
-              <Foldout title="AI 复核与恢复分析">
-                <VerificationTriage run={run} busy={busy} onTriage={onTriage} />
-              </Foldout>
-            ))}
-        </TabsContent>
-        <TabsContent
-          value="coverage"
-          keepMounted
-          className="flex flex-col gap-4"
-        >
+        <Foldout title="覆盖与建议" detailsRef={coverageDetailsRef}>
           {generic && (
             <VerificationProtocolCoverage
               value={run.executionJson.test_protocol}
@@ -1079,12 +1129,8 @@ export function VerificationRunDetail({
               </div>
             </VerificationSection>
           )}
-        </TabsContent>
-        <TabsContent
-          value="process"
-          keepMounted
-          className="flex flex-col gap-4"
-        >
+        </Foldout>
+        <Foldout title="执行过程与运行证据">
           {relatedChanges.provenance.length > 0 && (
             <Foldout
               title={`版本来源与参考 · ${relatedChanges.provenance.length}`}
@@ -1300,8 +1346,8 @@ export function VerificationRunDetail({
               {run.logTail && <ReportText>{run.logTail}</ReportText>}
             </Foldout>
           )}
-        </TabsContent>
-      </Tabs>
+        </Foldout>
+      </div>
     </div>
   );
 }
@@ -1382,9 +1428,15 @@ function VerificationGateChecks({ run }: { run: VerificationRunRecord }) {
         ? '仅观测'
         : check.status === 'pass' || check.status === 'passed'
           ? '通过'
-          : '失败';
+          : ['fail', 'failed', 'error'].includes(check.status)
+            ? '失败'
+            : '未验证';
   const failed = checks.filter((check) => status(check) === '失败');
-  const failedNames = run.verdictJson?.failed_checks ?? [];
+  const failedNames = [...new Set(run.verdictJson?.failed_checks ?? [])];
+  const missingFailures = failedNames.filter(
+    (name) => !checks.some((check) => check.name === name),
+  );
+  const failedCount = failed.length + missingFailures.length;
   if (!checks.length && !failedNames.length) return null;
   const preview = (value: unknown) =>
     value == null
@@ -1397,50 +1449,51 @@ function VerificationGateChecks({ run }: { run: VerificationRunRecord }) {
             ? value
             : JSON.stringify(value);
   return (
-    <details
-      open={failed.length > 0 || failedNames.length > 0 || undefined}
-      className="group/gates overflow-hidden rounded-xl border border-border bg-card"
+    <section
+      aria-label="门禁判定"
+      className="overflow-hidden rounded-xl border border-border bg-card"
     >
-      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-5 py-4 hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
+      <div className="flex flex-wrap items-center gap-2 px-5 pt-4 pb-3">
         <ShieldCheck className="size-4 text-muted-foreground" />
-        <span className="text-sm font-medium">门禁判定</span>
+        <h2 className="text-sm font-semibold">门禁判定</h2>
         <span className="ml-auto text-xs text-muted-foreground">
           {checks.filter((check) => status(check) === '通过').length} 项通过
-          {failed.length > 0 && ` · ${failed.length} 项失败`}
+          {failedCount > 0 && ` · ${failedCount} 项失败`}
           {checks.some((check) => status(check) === '仅观测') &&
             ` · ${checks.filter((check) => status(check) === '仅观测').length} 项仅观测`}
           {checks.some((check) => status(check) === '未验证') &&
             ` · ${checks.filter((check) => status(check) === '未验证').length} 项未验证`}
         </span>
-        <ChevronDown className="size-4 text-muted-foreground group-open/gates:rotate-180" />
-      </summary>
-      <div className="divide-y divide-border border-t border-border">
+      </div>
+      <div className="grid grid-cols-1 items-start gap-2 px-5 pb-4 @3xl:grid-cols-2">
         {checks.map((check, index) => (
           <details
             key={`${check.name}-${index}`}
-            open={status(check) === '失败' || undefined}
+            className={cn(
+              'group/check overflow-hidden rounded-lg border border-border',
+              status(check) === '失败' && 'border-destructive/20',
+            )}
           >
             <summary className="flex cursor-pointer list-none flex-wrap items-center gap-3 px-5 py-3 text-xs hover:bg-muted/20 [&::-webkit-details-marker]:hidden">
               <span className="min-w-0 flex-1 font-medium wrap-anywhere">
                 {check.name}
               </span>
-              <span className="text-muted-foreground tabular-nums">
-                {preview(check.actual)}
-              </span>
-              <span
-                className={
+
+              <VerificationBadge
+                tone={
                   status(check) === '失败'
-                    ? 'text-destructive'
+                    ? 'failure'
                     : status(check) === '通过'
-                      ? 'text-emerald-700'
-                      : 'text-muted-foreground'
+                      ? 'success'
+                      : 'neutral'
                 }
               >
                 {status(check)}
-              </span>
-              <ChevronDown className="size-3.5 text-muted-foreground" />
+              </VerificationBadge>
+              <ChevronDown className="size-3.5 text-muted-foreground transition-transform group-open/check:rotate-180" />
             </summary>
-            <div className="space-y-2 bg-muted/20 px-5 py-4 text-xs leading-6">
+            <div className="space-y-2 border-t border-border bg-muted/20 px-4 py-3 text-xs leading-6">
+              <p className="wrap-anywhere">实际结果：{preview(check.actual)}</p>
               {check.expected != null && (
                 <p className="wrap-anywhere">
                   判定依据：{String(check.expected)}
@@ -1457,14 +1510,17 @@ function VerificationGateChecks({ run }: { run: VerificationRunRecord }) {
             </div>
           </details>
         ))}
-        {!checks.length &&
-          failedNames.map((name) => (
-            <p key={name} className="px-5 py-3 text-xs text-destructive">
-              {name}
-            </p>
-          ))}
+        {missingFailures.map((name) => (
+          <div
+            key={name}
+            className="flex items-center justify-between gap-3 rounded-lg border border-destructive/20 px-5 py-3 text-xs"
+          >
+            <span className="min-w-0 font-medium wrap-anywhere">{name}</span>
+            <VerificationBadge tone="failure">失败</VerificationBadge>
+          </div>
+        ))}
       </div>
-    </details>
+    </section>
   );
 }
 
@@ -1476,9 +1532,20 @@ function ReportText({ children }: { children: string }) {
   );
 }
 
-function Foldout({ title, children }: { title: string; children: ReactNode }) {
+function Foldout({
+  title,
+  children,
+  detailsRef,
+}: {
+  title: string;
+  children: ReactNode;
+  detailsRef?: Ref<HTMLDetailsElement>;
+}) {
   return (
-    <details className="group rounded-xl border border-border bg-card">
+    <details
+      ref={detailsRef}
+      className="group rounded-xl border border-border bg-card"
+    >
       <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-5 py-4 text-sm font-medium hover:bg-muted/50 [&::-webkit-details-marker]:hidden">
         <FileText className="size-4 text-muted-foreground" />
         {title}

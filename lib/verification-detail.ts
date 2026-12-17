@@ -267,3 +267,53 @@ export function evidenceURL(locator?: string) {
     return undefined;
   }
 }
+
+export type DetailResultFilter = '' | 'passed' | 'failed' | 'other' | 'issues';
+export function detailResultGroup(
+  status: string,
+): 'passed' | 'failed' | 'other' {
+  if (status === 'passed') return 'passed';
+  return ['failed', 'error', 'conflict'].includes(status) ? 'failed' : 'other';
+}
+export function detailCategories(
+  rows: DetailCase[],
+  protocol?: VerificationProtocol,
+) {
+  const labels = new Map(
+    protocol?.manifest.stages.map((stage) => [stage.id, stage.label]) ?? [],
+  );
+  const ids = [...new Set([...labels.keys(), ...rows.map((row) => row.stage)])];
+  return ids.flatMap((id) => {
+    const items = rows.filter((row) => row.stage === id);
+    if (!items.length) return [];
+    const passed = items.filter(
+      (row) => detailResultGroup(row.status) === 'passed',
+    ).length;
+    const failed = items.filter(
+      (row) => detailResultGroup(row.status) === 'failed',
+    ).length;
+    return [
+      {
+        id,
+        label: labels.get(id) || (id === 'unknown' ? '未记录阶段' : id),
+        total: items.length,
+        passed,
+        failed,
+        other: items.length - passed - failed,
+      },
+    ];
+  });
+}
+export function detailPage<T>(rows: T[], page: number, size: number) {
+  const pageSize = Math.max(1, Math.floor(size) || 10);
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const current = Math.min(pages, Math.max(1, Math.floor(page) || 1));
+  const offset = (current - 1) * pageSize;
+  return {
+    current,
+    pages,
+    start: rows.length ? offset + 1 : 0,
+    end: Math.min(offset + pageSize, rows.length),
+    rows: rows.slice(offset, offset + pageSize),
+  };
+}

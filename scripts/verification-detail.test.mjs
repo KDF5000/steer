@@ -16,6 +16,9 @@ const code = (await compile('../lib/verification-detail.ts')).replace(
 );
 const {
   detailCases,
+  detailCategories,
+  detailPage,
+  detailResultGroup,
   detailTimeline,
   detailDuration,
   measuredInterval,
@@ -99,4 +102,59 @@ test('unknown optional telemetry cannot replace deterministic result status', ()
   const rows = detailCases(run, p);
   assert.equal(rows[0].status, 'failed');
   assert.doesNotThrow(() => detailTimeline(rows, p));
+});
+
+test('category counts preserve manifest order and distinguish non-passing states', () => {
+  const rows = [
+    { stage: 'legacy', status: 'passed' },
+    { stage: 'rolling', status: 'passed' },
+    { stage: 'rolling', status: 'failed' },
+    { stage: 'rolling', status: 'error' },
+    { stage: 'rolling', status: 'conflict' },
+    ...['skipped', 'missing', 'cancelled', 'running', 'unexpected'].map(
+      (status) => ({ stage: 'rolling', status }),
+    ),
+  ];
+  assert.deepEqual(detailCategories(rows, sample), [
+    {
+      id: 'rolling',
+      label: '升级期间',
+      total: 9,
+      passed: 1,
+      failed: 3,
+      other: 5,
+    },
+    { id: 'legacy', label: 'legacy', total: 1, passed: 1, failed: 0, other: 0 },
+  ]);
+  assert.equal(detailResultGroup('unknown'), 'other');
+  assert.deepEqual(detailCategories([], sample), []);
+});
+test('pagination covers all records once and clamps pages when filters narrow results', () => {
+  const rows = Array.from({ length: 25 }, (_, i) => i);
+  assert.deepEqual(
+    [1, 2, 3].flatMap((page) => detailPage(rows, page, 10).rows),
+    rows,
+  );
+  assert.deepEqual(detailPage(rows, 99, 10), {
+    current: 3,
+    pages: 3,
+    start: 21,
+    end: 25,
+    rows: [20, 21, 22, 23, 24],
+  });
+  assert.deepEqual(detailPage(rows.slice(0, 2), 3, 10), {
+    current: 1,
+    pages: 1,
+    start: 1,
+    end: 2,
+    rows: [0, 1],
+  });
+  assert.deepEqual(detailPage([], 3, 10), {
+    current: 1,
+    pages: 1,
+    start: 0,
+    end: 0,
+    rows: [],
+  });
+  assert.equal(detailPage(rows, 1, 20).rows.length, 20);
 });

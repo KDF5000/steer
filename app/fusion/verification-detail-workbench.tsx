@@ -7,7 +7,13 @@ import {
   useState,
   type Ref,
 } from 'react';
-import { ArrowUpRight, Copy, Download, ListChecks } from 'lucide-react';
+import {
+  ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Download,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Sheet,
@@ -23,13 +29,13 @@ import {
   type VerificationRunRecord,
 } from '@/lib/steer-client';
 import { cn } from '@/lib/utils';
-import {
-  verificationExecutionCounts,
-  verificationExecutions,
-  type VerificationProtocol,
-} from '@/lib/verification-contract';
+import { type VerificationProtocol } from '@/lib/verification-contract';
 import {
   detailCases,
+  detailCategories,
+  detailPage,
+  detailResultGroup,
+  type DetailResultFilter,
   detailDuration,
   detailTime,
   detailTimeline,
@@ -39,10 +45,16 @@ import {
 } from '@/lib/verification-detail';
 import {
   VerificationBadge,
-  VerificationMetricGrid,
   VerificationSection,
   verificationSectionPadding,
 } from './verification-ui';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { VerificationFilters } from './verification-filters';
 
 const label = (status: string) =>
@@ -87,180 +99,79 @@ function ResultBadge({ status }: { status: string }) {
   );
 }
 
-function Timeline({
-  entries,
-  selected,
-  onSelect,
-}: {
-  entries: DetailTimeline[];
-  selected: string;
-  onSelect: (entry: DetailTimeline) => void;
-}) {
+function Timeline({ entries }: { entries: DetailTimeline[] }) {
   const intervals = entries.filter(
-    (r) => r.startedAt !== undefined && r.finishedAt !== undefined,
+    (row) => row.startedAt !== undefined && row.finishedAt !== undefined,
   );
-  if (!intervals.length) {
-    return (
-      <VerificationSection
-        title="测试分类与结果"
-        description="按阶段与执行环境展示。此记录缺少分类起止时间，单项耗时见下方用例。"
-      >
-        <div
-          className={cn(
-            verificationSectionPadding,
-            'grid grid-cols-1 gap-3 @xl:grid-cols-2 @4xl:grid-cols-3',
-          )}
-        >
-          {entries
-            .filter((row) => row.count > 0)
-            .map((row) => (
-              <button
-                key={row.id}
-                type="button"
-                onClick={() => onSelect(row)}
-                aria-pressed={selected === row.id}
-                className={cn(
-                  'flex items-start justify-between gap-3 rounded-lg border border-border p-3.5 text-left hover:bg-muted/40',
-                  selected === row.id && 'border-primary/30 bg-primary/5',
-                )}
-              >
-                <span className="min-w-0">
-                  <span className="block text-xs font-medium break-words">
-                    {row.label}
-                  </span>
-                  <span className="mt-2 block text-[11px] text-muted-foreground">
-                    {row.count} 项检查 · 点击查看 Case
-                  </span>
-                </span>
-                <ResultBadge status={row.status} />
-              </button>
-            ))}
-          {!entries.some((row) => row.count > 0) && (
-            <p className="text-xs text-muted-foreground">
-              未回传分类执行明细，可继续查看本轮验收与证据。
-            </p>
-          )}
-        </div>
-      </VerificationSection>
-    );
-  }
-  const starts = intervals.map((r) => r.startedAt!);
-  const ends = intervals.map((r) => r.finishedAt!);
-  const min = starts.length ? Math.min(...starts) : 0;
-  const max = ends.length ? Math.max(...ends) : 0;
+  const min = intervals.length
+    ? Math.min(...intervals.map((row) => row.startedAt!))
+    : 0;
+  const max = intervals.length
+    ? Math.max(...intervals.map((row) => row.finishedAt!))
+    : 0;
   const span = max - min;
   return (
-    <VerificationSection
-      title="测试时间轴"
-      description="点击测试行筛选下方用例。"
-      action={
-        span > 0 && (
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {detailTime(min)} → {detailTime(max)}
-          </span>
-        )
-      }
-    >
-      <div className="overflow-x-auto">
-        <div className={cn(verificationSectionPadding, 'min-w-[680px]')}>
-          <div className="grid grid-cols-[230px_minmax(0,1fr)_145px] pb-2 text-[10px] text-muted-foreground">
-            <span>测试类别 / 阶段</span>
-            <div className="relative h-4">
-              {span > 0 &&
-                Array.from({ length: 5 }, (_, i) => (
-                  <span
-                    key={i}
-                    className={cn(
-                      'absolute whitespace-nowrap tabular-nums',
-                      i === 4
-                        ? '-translate-x-full'
-                        : i > 0
-                          ? '-translate-x-1/2'
-                          : '',
-                    )}
-                    style={{ left: `${i * 25}%` }}
-                  >
-                    {detailTime(min + (span * i) / 4)}
-                  </span>
-                ))}
+    <section aria-label="测试时间轴" className="border-b border-border">
+      <h3 className="px-4 pt-1 text-xs font-semibold @lg:px-5">测试时间轴</h3>
+      {!intervals.length ? (
+        <p className="px-4 py-3 text-xs text-muted-foreground @lg:px-5">
+          此记录未回传阶段起止时间；Case 累计执行耗时见下方明细。
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <div className="min-w-[680px] px-4 py-3 @lg:px-5">
+            <div className="grid grid-cols-[180px_minmax(0,1fr)_175px] gap-3 pb-2 text-[10px] text-muted-foreground">
+              <span>执行阶段 / 环境</span>
+              <span className="flex justify-between">
+                <span>{detailTime(min)}</span>
+                <span>{detailTime(max)}</span>
+              </span>
+              <span className="text-right">时间段 · 耗时</span>
             </div>
-            <span className="text-right">时间段 · 耗时 / 结果</span>
-          </div>
-          {entries.length === 0 ? (
-            <p className="py-7 text-center text-xs text-muted-foreground">
-              未记录测试类别和执行时间。
-            </p>
-          ) : (
-            entries.map((row) => {
+            {entries.map((row) => {
               const known =
                 row.startedAt !== undefined &&
                 row.finishedAt !== undefined &&
                 span > 0;
               return (
-                <button
+                <div
                   key={row.id}
-                  type="button"
-                  disabled={!row.stage}
-                  onClick={() => onSelect(row)}
-                  aria-pressed={selected === row.id}
-                  className={cn(
-                    'grid w-full grid-cols-[230px_minmax(0,1fr)_145px] items-center border-t border-border/60 py-2.5 text-left disabled:cursor-default',
-                    row.stage && 'hover:bg-muted/40',
-                    selected === row.id && 'bg-primary/5',
-                  )}
+                  className="grid grid-cols-[180px_minmax(0,1fr)_175px] items-center gap-3 border-t border-border/60 py-2 text-xs"
                 >
-                  <span className="flex items-center gap-2 pr-3 text-xs">
-                    <ListChecks className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 break-words">{row.label}</span>
-                  </span>
-                  <span className="relative h-7 bg-[linear-gradient(to_right,var(--border)_1px,transparent_1px)] bg-size-[25%_100%]">
+                  <span className="wrap-anywhere">{row.label}</span>
+                  <span className="relative h-5 bg-[linear-gradient(to_right,var(--border)_1px,transparent_1px)] bg-size-[25%_100%]">
                     {known ? (
                       <span
-                        className={cn(
-                          'absolute top-1.5 flex h-4 min-w-1 items-center justify-center overflow-hidden rounded text-[10px]',
-                          row.status === 'failed'
-                            ? 'bg-destructive/20 text-destructive'
-                            : row.status === 'passed'
-                              ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-300'
-                              : row.count
-                                ? 'bg-primary/20 text-primary'
-                                : 'bg-muted text-muted-foreground',
-                        )}
+                        className="absolute top-1 h-3 min-w-1 rounded bg-primary/20"
                         style={{
                           left: `${((row.startedAt! - min) / span) * 100}%`,
                           width: `${((row.finishedAt! - row.startedAt!) / span) * 100}%`,
                         }}
-                      >
-                        {row.count > 0 &&
-                          `${row.count} 项 · ${label(row.status)}`}
-                      </span>
+                      />
                     ) : (
-                      <span className="absolute inset-y-0 left-2 flex items-center text-[10px] text-muted-foreground">
+                      <span className="text-[10px] text-muted-foreground">
                         起止时间未记录
                       </span>
                     )}
                   </span>
-                  <span className="pl-3 text-right text-xs tabular-nums">
-                    {detailDuration(row.seconds)}
-                    <small className="mt-0.5 block text-[10px] text-muted-foreground">
-                      {row.count
-                        ? `${row.count} 项 · ${label(row.status)}`
-                        : label(row.status)}
-                    </small>
+                  <span className="text-right text-[10px] text-muted-foreground tabular-nums">
+                    {detailTime(row.startedAt)}–{detailTime(row.finishedAt)}
+                    <strong className="ml-2 font-medium text-foreground">
+                      {detailDuration(row.seconds)}
+                    </strong>
                   </span>
-                </button>
+                </div>
               );
-            })
-          )}
-          <p className="mt-3 border-t border-border pt-3 text-[11px] leading-5 text-muted-foreground">
-            时间来自执行器记录，重叠表示并行，分类耗时不相加。
-            {entries.some((r) => r.measured > 0 && r.measured < r.count) &&
-              ' 部分类别仅回传部分 Case 时间，时间条仅覆盖已知记录。'}
-            各测试机使用自身时钟，未回传时间的记录保留为“未记录”。
-          </p>
+            })}
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              时间来自各执行机；重叠表示并行，分类耗时不相加。
+              {entries.some((r) => r.measured > 0 && r.measured < r.count) &&
+                ' 部分类别仅覆盖已回传时间的记录。'}
+            </p>
+          </div>
         </div>
-      </div>
-    </VerificationSection>
+      )}
+    </section>
   );
 }
 function CaseEvidence({
@@ -667,20 +578,19 @@ export function VerificationDetailWorkbench({
   const [search, setSearch] = useState('');
   const [stage, setStage] = useState('');
   const [facets, setFacets] = useState<Record<string, string>>({});
-  const [issuesOnly, setIssuesOnly] = useState(false);
+  const [resultFilter, setResultFilter] = useState<DetailResultFilter>('');
   const [selected, setSelected] = useState<DetailCase | null>(null);
-  const [selectedTime, setSelectedTime] = useState('');
-  const [limit, setLimit] = useState(50);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   useImperativeHandle(
     commandRef,
     () => ({
       showFailures() {
-        setIssuesOnly(true);
+        setResultFilter('failed');
         setSearch('');
         setStage('');
         setFacets({});
-        setSelectedTime('');
-        setLimit(50);
+        setPage(1);
         document
           .getElementById('verification-detail-cases')
           ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -689,9 +599,10 @@ export function VerificationDetailWorkbench({
     [],
   );
   const active = ['running', 'queued'].includes(run.status);
-  const counts = protocol
-    ? verificationExecutionCounts(verificationExecutions(protocol))
-    : undefined;
+  const categories = useMemo(
+    () => detailCategories(rows, protocol),
+    [rows, protocol],
+  );
   const filtered = rows.filter(
     (r) =>
       (!stage || r.stage === stage) &&
@@ -699,18 +610,25 @@ export function VerificationDetailWorkbench({
         `${r.caseId} ${r.title}`
           .toLowerCase()
           .includes(search.toLowerCase())) &&
-      (!issuesOnly || problematic(r.status)) &&
+      (!resultFilter ||
+        (resultFilter === 'issues'
+          ? problematic(r.status)
+          : detailResultGroup(r.status) === resultFilter)) &&
       Object.entries(facets).every(([k, v]) => !v || r.dimensions[k] === v),
   );
+  const priority = (status: string) =>
+    detailResultGroup(status) === 'failed' ? 2 : problematic(status) ? 1 : 0;
+  const ranked = [...filtered].sort(
+    (a, b) => priority(b.status) - priority(a.status),
+  );
+  const pagination = detailPage(ranked, page, pageSize);
   const dimensions =
     protocol?.manifest.dimensions ??
     [...new Set(rows.flatMap((r) => Object.keys(r.dimensions)))].map((id) => ({
       id,
       label: id,
     }));
-  const stages =
-    protocol?.manifest.stages ??
-    [...new Set(rows.map((r) => r.stage))].map((id) => ({ id, label: id }));
+  const stages = categories;
   const elapsed =
     protocol?.metrics.elapsed_sec ?? run.executionJson?.elapsed_sec;
   const hasCaseTiming = rows.some(
@@ -721,87 +639,141 @@ export function VerificationDetailWorkbench({
   ).length;
   const reset = (action: () => void) => {
     action();
-    setLimit(50);
-    setSelectedTime('');
+    setPage(1);
   };
   return (
     <div className="flex min-w-0 flex-col gap-4">
       {!active && (
-        <VerificationSection title="执行指标">
-          <div className={verificationSectionPadding}>
-            <VerificationMetricGrid
-              metrics={[
-                {
-                  label: '测试执行耗时',
-                  value: detailDuration(elapsed),
-                  note: '执行器记录的实验耗时，与平台整轮耗时区分',
-                },
-                {
-                  label: '执行结果',
-                  value: counts
-                    ? protocol?.plan.expected_results !== undefined
-                      ? `${counts.passed} / ${counts.expected}`
-                      : `已回传 ${counts.received} 项`
-                    : `已回传 ${rows.length} 项`,
-                  note: failed
-                    ? `${failed} 项失败 / 执行错误`
-                    : '按实际执行实例统计',
-                },
-                {
-                  label: '测试组成',
-                  value: `${new Set(rows.map((r) => r.stage)).size} 类 · ${new Set(rows.map((r) => r.caseId)).size} 个用例`,
-                  note: '跨阶段与环境组合展开',
-                },
-                {
-                  label: 'Core / ASAN',
-                  value:
-                    run.infraJson?.core_metrics_valid === true ||
-                    run.infraJson?.infra_metrics_valid === true
-                      ? `${run.coreDumps} / ${(run.infraJson?.asan_metrics_valid ?? run.infraJson?.infra_metrics_valid) === true ? run.asanErrors : '未验证'}`
-                      : '未验证',
-                  note: '以本轮基础设施采集证据为准',
-                },
-              ]}
-            />
-          </div>
-        </VerificationSection>
-      )}
-      {!active && (
-        <Timeline
-          entries={entries}
-          selected={selectedTime}
-          onSelect={(entry) => {
-            setStage(entry.stage || '');
-            setFacets(
-              entry.facet ? { [entry.facet.id]: entry.facet.value } : {},
-            );
-            setSelectedTime(entry.id);
-            setLimit(50);
-          }}
-        />
-      )}
-      {!active && (
         <VerificationSection
           id="verification-detail-cases"
-          title="测试用例"
-          description="每行对应一个阶段与环境组合，点击查看测试内容和本轮证据。"
+          title="测试执行"
           action={
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {rows.length} 个 Case 实例 ·{' '}
+              {rows.filter((r) => r.status === 'passed').length} 通过 ·{' '}
+              <span className={failed ? 'text-destructive' : ''}>
+                {failed} 失败
+              </span>
+              {rows.some((r) => detailResultGroup(r.status) === 'other') &&
+                ` · ${rows.filter((r) => detailResultGroup(r.status) === 'other').length} 其他状态`}
+            </span>
+          }
+        >
+          <div
+            className={cn(
+              'grid grid-cols-1 gap-3 px-4 py-4 @lg:px-5',
+              categories.length > 1 && '@xl:grid-cols-2',
+              categories.length > 2 && '@5xl:grid-cols-3',
+            )}
+          >
+            {categories.map((category) => (
+              <div
+                key={category.id}
+                className={cn(
+                  'min-w-0 rounded-lg border border-border bg-muted/40',
+                  stage === category.id && 'border-primary/25 bg-primary/5',
+                )}
+              >
+                <button
+                  type="button"
+                  aria-pressed={stage === category.id && !resultFilter}
+                  aria-label={`${category.label}，全部 ${category.total} 个实例`}
+                  className="flex w-full items-start justify-between gap-3 rounded-t-lg px-4 pt-3 pb-2 text-left hover:bg-muted"
+                  onClick={() =>
+                    reset(() => {
+                      setStage(category.id);
+                      setResultFilter('');
+                      setSearch('');
+                      setFacets({});
+                    })
+                  }
+                >
+                  <span className="min-w-0 text-sm font-medium wrap-anywhere">
+                    {category.label}
+                    <small className="mt-1 block text-xs font-normal text-muted-foreground">
+                      按阶段与环境组合统计
+                    </small>
+                  </span>
+                  <span className="text-lg font-semibold tabular-nums">
+                    {category.total}
+                    <small className="ml-1 text-[11px] font-normal text-muted-foreground">
+                      Case
+                    </small>
+                  </span>
+                </button>
+                <div className="flex flex-wrap gap-1 px-3 pb-2">
+                  {(
+                    [
+                      ['passed', '通过', category.passed],
+                      ['failed', '失败', category.failed],
+                      ['other', '其他状态', category.other],
+                    ] as const
+                  )
+                    .filter(([id, , count]) => id !== 'other' || count > 0)
+                    .map(([id, name, count]) => (
+                      <Button
+                        key={id}
+                        variant="ghost"
+                        size="xs"
+                        disabled={!count}
+                        aria-label={`${category.label}，${name} ${count} 个实例`}
+                        aria-pressed={
+                          stage === category.id && resultFilter === id
+                        }
+                        className={cn(
+                          'gap-1.5 font-normal',
+                          id === 'passed'
+                            ? 'text-emerald-800 dark:text-emerald-300'
+                            : id === 'failed'
+                              ? 'text-destructive'
+                              : 'text-muted-foreground',
+                          stage === category.id &&
+                            resultFilter === id &&
+                            'bg-primary/10 ring-1 ring-primary/25',
+                        )}
+                        onClick={() =>
+                          reset(() => {
+                            setStage(category.id);
+                            setResultFilter(id);
+                            setSearch('');
+                            setFacets({});
+                          })
+                        }
+                      >
+                        <span className="size-1.5 rounded-full bg-current opacity-70" />
+                        {name}
+                        <strong className="font-semibold tabular-nums">
+                          {count}
+                        </strong>
+                      </Button>
+                    ))}
+                </div>
+              </div>
+            ))}
+            {!categories.length && (
+              <p className="text-xs text-muted-foreground">
+                未回传逐 Case 记录，请查看门禁判定与运行证据。
+              </p>
+            )}
+          </div>
+          <Timeline entries={entries} />
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 @lg:px-5">
+            <h3 className="text-xs font-semibold">Case 明细</h3>
             <Button
               size="sm"
-              variant="outline"
+              variant="ghost"
               onClick={() =>
                 reset(() => {
-                  setIssuesOnly(true);
+                  setResultFilter('');
                   setSearch('');
                   setStage('');
                   setFacets({});
                 })
               }
             >
-              查看异常项 · {rows.filter((r) => problematic(r.status)).length}
+              查看全部 Case
             </Button>
-          }
-        >
+          </div>
           <div className={verificationSectionPadding}>
             <VerificationFilters
               search={search}
@@ -830,9 +802,13 @@ export function VerificationDetailWorkbench({
                 reset(() => setFacets((old) => ({ ...old, [id]: v })))
               }
               onResetFacets={() => reset(() => setFacets({}))}
-              issuesOnly={issuesOnly}
+              resultFilter={resultFilter}
+              onResultFilter={(value) => reset(() => setResultFilter(value))}
+              issuesOnly={resultFilter === 'issues'}
               issues={rows.filter((r) => problematic(r.status)).length}
-              onIssuesOnly={(v) => reset(() => setIssuesOnly(v))}
+              onIssuesOnly={(v) =>
+                reset(() => setResultFilter(v ? 'issues' : ''))
+              }
             >
               <span className="text-xs text-muted-foreground">
                 {filtered.length} 条记录
@@ -858,9 +834,9 @@ export function VerificationDetailWorkbench({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {filtered.slice(0, limit).map((row) => (
+                {pagination.rows.map((row) => (
                   <tr key={row.id} className="hover:bg-muted/30">
-                    <td className="max-w-80 px-4 py-3.5">
+                    <td className="max-w-80 px-4 py-2.5">
                       <button
                         className="text-left font-mono font-medium break-all hover:text-primary"
                         onClick={() => setSelected(row)}
@@ -881,7 +857,7 @@ export function VerificationDetailWorkbench({
                         </p>
                       )}
                     </td>
-                    <td className="px-4 py-3.5">
+                    <td className="px-4 py-2.5">
                       <p>
                         {row.dimensions.sdk ||
                           (row.dimensions.rpc_target
@@ -898,7 +874,7 @@ export function VerificationDetailWorkbench({
                             : '—'}
                       </p>
                     </td>
-                    <td className="max-w-56 px-4 py-3.5">
+                    <td className="max-w-56 px-4 py-2.5">
                       <p>
                         {dimensions
                           .filter(
@@ -916,7 +892,7 @@ export function VerificationDetailWorkbench({
                             : '测试机未记录')}
                       </p>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3.5">
+                    <td className="whitespace-nowrap px-4 py-2.5">
                       {hasCaseTiming && (
                         <p className="text-[11px] tabular-nums">
                           {row.startedAt !== undefined ||
@@ -936,10 +912,10 @@ export function VerificationDetailWorkbench({
                           : detailDuration(row.seconds)}
                       </p>
                     </td>
-                    <td className="px-4 py-3.5">
+                    <td className="px-4 py-2.5">
                       <ResultBadge status={row.status} />
                     </td>
-                    <td className="px-4 py-3.5">
+                    <td className="px-4 py-2.5">
                       <Button
                         size="sm"
                         variant="ghost"
@@ -958,21 +934,62 @@ export function VerificationDetailWorkbench({
               </p>
             )}
           </div>
-          <div className="flex items-center justify-between gap-3 px-5 py-3 text-[11px] text-muted-foreground">
-            <span>
-              显示 {Math.min(limit, filtered.length)} / {filtered.length} 条 ·
-              耗时为累计执行时间
-            </span>
-            {filtered.length > limit && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setLimit((n) => n + 100)}
+          <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-xs text-muted-foreground @lg:px-5">
+            <output aria-live="polite">
+              {pagination.start}–{pagination.end} / {filtered.length} 条
+            </output>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <span>每页</span>
+              <Select
+                items={[10, 20, 50].map((value) => ({
+                  value: String(value),
+                  label: String(value),
+                }))}
+                value={String(pageSize)}
+                onValueChange={(value) => {
+                  setPageSize(Number(value) || 10);
+                  setPage(1);
+                }}
               >
-                加载更多
+                <SelectTrigger size="sm" aria-label="每页条数">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[10, 20, 50].map((size) => (
+                    <SelectItem key={size} value={String(size)}>
+                      {size}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                size="icon-sm"
+                variant="outline"
+                aria-label="上一页"
+                disabled={pagination.current === 1}
+                onClick={() => setPage(pagination.current - 1)}
+              >
+                <ChevronLeft />
               </Button>
-            )}
+              <span className="tabular-nums">
+                第 {pagination.current} / {pagination.pages} 页
+              </span>
+              <Button
+                size="icon-sm"
+                variant="outline"
+                aria-label="下一页"
+                disabled={pagination.current === pagination.pages}
+                onClick={() => setPage(pagination.current + 1)}
+              >
+                <ChevronRight />
+              </Button>
+            </div>
           </div>
+          {elapsed !== undefined && (
+            <p className="border-t border-border px-4 py-2 text-[11px] text-muted-foreground @lg:px-5">
+              执行器耗时 {detailDuration(elapsed)} · Case 耗时为累计执行时间
+            </p>
+          )}
         </VerificationSection>
       )}
       <CaseDrawer
