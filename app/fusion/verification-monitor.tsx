@@ -69,7 +69,7 @@ export function PersistentObservation({
   value,
   live = false,
   stale = false,
-  recovery,
+  recoveries = [],
   recovering = false,
   recoveryBlocked = false,
   onRecover,
@@ -78,7 +78,7 @@ export function PersistentObservation({
   value: unknown;
   live?: boolean;
   stale?: boolean;
-  recovery?: VerificationMonitorRecoveryRecord;
+  recoveries?: VerificationMonitorRecoveryRecord[];
   recovering?: boolean;
   recoveryBlocked?: boolean;
   onRecover?: (cohort: NonNullable<Observation['cohorts']>[number]) => void;
@@ -101,7 +101,19 @@ export function PersistentObservation({
   const pendingIncidents = incidents.filter(
     (incident) => !incident.resolved_at,
   );
-  const recentPending = pendingIncidents.slice(0, 2);
+  const activeRecovery = recoveries.find(persistentRecoveryActive);
+  const events = [
+    ...incidents.map((incident) => ({
+      kind: 'incident' as const,
+      at: incident.timestamp,
+      incident,
+    })),
+    ...recoveries.map((recovery) => ({
+      kind: 'recovery' as const,
+      at: Date.parse(recovery.createdAt) / 1000 || 0,
+      recovery,
+    })),
+  ].sort((a, b) => b.at - a.at);
   const sampleAt = window.window_start
     ? window.window_end
     : observation.observed_at;
@@ -167,68 +179,17 @@ export function PersistentObservation({
             当前验证正在执行，完成后可恢复常驻任务。
           </p>
         )}
-        {live && recovery && (
+        {live && activeRecovery && (
           <div
-            className="mt-4 rounded-lg border border-border bg-muted/30 px-3 py-3"
+            className="mt-3 flex items-center gap-2 text-xs text-muted-foreground"
             aria-live="polite"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-medium">
-                {persistentRecoveryActive(recovery) && (
-                  <LoaderCircle className="size-3.5 animate-spin" />
-                )}
-                最近恢复
-                <VerificationBadge
-                  tone={
-                    recovery.status === 'succeeded'
-                      ? 'success'
-                      : recovery.status === 'failed'
-                        ? 'failure'
-                        : 'pending'
-                  }
-                >
-                  {persistentRecoveryLabels[recovery.status]}
-                </VerificationBadge>
-                <span className="font-normal text-muted-foreground">
-                  {new Date(recovery.createdAt).toLocaleString()}
-                </span>
-              </div>
-              {recovery.sessionId && onOpenSession && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => onOpenSession(recovery.sessionId)}
-                >
-                  查看 Agent 过程 <ArrowRight className="size-3.5" />
-                </Button>
-              )}
-            </div>
-            <p className="mt-2 text-xs text-muted-foreground">
-              {cohorts.find((cohort) => cohort.id === recovery.cohortId)
-                ?.label || recovery.cohortId}
-              {' · '}旧代次 {recovery.previousGeneration.slice(0, 12)}
-              {recovery.reportJson?.new_generation &&
-                ` → ${recovery.reportJson.new_generation.slice(0, 12)}`}
-            </p>
-            {recovery.errorMessage && (
-              <p
-                role="alert"
-                className="mt-2 text-xs leading-5 text-destructive wrap-anywhere"
-              >
-                {recovery.errorMessage}
-              </p>
-            )}
-            {recovery.summary && (
-              <p className="mt-2 whitespace-pre-wrap text-xs leading-5 wrap-anywhere">
-                {recovery.summary}
-              </p>
-            )}
-            {persistentRecoveryActive(recovery) && (
-              <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                Agent
-                将保留现场、诊断失败并恢复选中的任务；新代次通过数据和持续进度校验后才会确认恢复。
-              </p>
-            )}
+            <LoaderCircle className="size-3.5 animate-spin" />
+            {persistentRecoveryLabels[activeRecovery.status]}
+            <span>
+              {cohorts.find((cohort) => cohort.id === activeRecovery.cohortId)
+                ?.label || activeRecovery.cohortId}
+            </span>
           </div>
         )}
 
@@ -238,37 +199,17 @@ export function PersistentObservation({
           </p>
         )}
 
-        {recentPending.length > 0 && (
-          <div className="mt-4 space-y-2">
-            {recentPending.map((incident) => (
-              <article
-                key={incident.id}
-                className="rounded-lg border border-rose-200/70 bg-rose-50/60 px-3 py-2.5 dark:border-rose-950 dark:bg-rose-950/20"
-              >
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-                  <time>{date(incident.timestamp)}</time>
-                  <span className="font-medium text-rose-700 dark:text-rose-300">
-                    待处理
-                  </span>
-                </div>
-                <p className="mt-1 text-xs leading-5 wrap-anywhere">
-                  {incident.message}
-                </p>
-              </article>
-            ))}
-          </div>
-        )}
-
-        {(cohorts.length > 0 || incidents.length > 0) && (
-          <details className="group mt-4 rounded-lg border border-border bg-background/40">
+        {(cohorts.length > 0 || events.length > 0) && (
+          <details className="group/history mt-4 rounded-lg border border-border bg-background/40">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2.5 text-xs font-medium marker:hidden [&::-webkit-details-marker]:hidden">
               <span>
                 任务实例与事件记录
                 <span className="ml-2 font-normal text-muted-foreground">
-                  {cohorts.length} 个实例 · {incidents.length} 条事件
+                  {cohorts.length} 个实例 · {incidents.length} 条异常事件 ·{' '}
+                  {recoveries.length} 次恢复
                 </span>
               </span>
-              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open/history:rotate-180" />
             </summary>
             <div className="border-t border-border p-3">
               {cohorts.length > 0 && (
@@ -328,24 +269,106 @@ export function PersistentObservation({
                   </table>
                 </div>
               )}
-              {incidents.length > 0 && (
-                <ul className="mt-3 space-y-3">
-                  {incidents.map((incident) => (
-                    <li
-                      key={incident.id}
-                      className="text-xs leading-6 wrap-anywhere"
-                    >
-                      <span className="text-muted-foreground">
-                        {date(incident.timestamp)} ·{' '}
-                        {incident.resolved_at ? '已处理' : '待处理'}
-                      </span>
-                      <p>{incident.message}</p>
-                    </li>
-                  ))}
+              {events.length > 0 && (
+                <ul className="mt-3 space-y-2">
+                  {events.map((event) => {
+                    const recovery =
+                      event.kind === 'recovery' ? event.recovery : undefined;
+                    const incident =
+                      event.kind === 'incident' ? event.incident : undefined;
+                    const label = recovery
+                      ? cohorts.find(
+                          (cohort) => cohort.id === recovery.cohortId,
+                        )?.label || recovery.cohortId
+                      : incident?.message;
+                    const state = recovery
+                      ? persistentRecoveryLabels[recovery.status]
+                      : incident?.resolved_at
+                        ? '已处理'
+                        : '待处理';
+                    const tone = recovery
+                      ? recovery.status === 'succeeded'
+                        ? 'success'
+                        : recovery.status === 'failed'
+                          ? 'failure'
+                          : 'pending'
+                      : incident?.resolved_at
+                        ? 'neutral'
+                        : 'failure';
+                    return (
+                      <li key={`${event.kind}:${recovery?.id || incident?.id}`}>
+                        <details className="group/event rounded-lg border border-border">
+                          <summary className="flex cursor-pointer list-none items-center gap-3 px-3 py-2.5 text-xs marker:hidden [&::-webkit-details-marker]:hidden">
+                            <span className="shrink-0 font-medium">
+                              {recovery ? 'Agent 恢复' : '异常事件'}
+                            </span>
+                            <VerificationBadge tone={tone}>
+                              {state}
+                            </VerificationBadge>
+                            <span
+                              className="min-w-0 flex-1 truncate text-muted-foreground"
+                              title={label}
+                            >
+                              {label}
+                            </span>
+                            <time className="hidden shrink-0 text-muted-foreground @lg:block">
+                              {date(event.at)}
+                            </time>
+                            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open/event:rotate-180" />
+                          </summary>
+                          <div className="space-y-3 border-t border-border p-3 text-xs leading-5 wrap-anywhere">
+                            <p className="text-muted-foreground">
+                              {date(event.at)}
+                            </p>
+                            {recovery ? (
+                              <>
+                                <p className="text-muted-foreground">
+                                  {label} · 旧代次{' '}
+                                  {recovery.previousGeneration.slice(0, 12)}
+                                  {recovery.reportJson?.new_generation &&
+                                    ` → ${recovery.reportJson.new_generation.slice(0, 12)}`}
+                                </p>
+                                {recovery.reason && (
+                                  <p>恢复说明：{recovery.reason}</p>
+                                )}
+                                {recovery.errorMessage && (
+                                  <p className="whitespace-pre-wrap text-destructive">
+                                    {recovery.errorMessage}
+                                  </p>
+                                )}
+                                {recovery.summary && (
+                                  <p className="whitespace-pre-wrap">
+                                    {recovery.summary}
+                                  </p>
+                                )}
+                                {recovery.sessionId && onOpenSession && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() =>
+                                      onOpenSession(recovery.sessionId)
+                                    }
+                                  >
+                                    查看 Agent 过程{' '}
+                                    <ArrowRight className="size-3.5" />
+                                  </Button>
+                                )}
+                              </>
+                            ) : (
+                              <p className="whitespace-pre-wrap">
+                                {incident?.message}
+                              </p>
+                            )}
+                          </div>
+                        </details>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
               <p className="mt-3 text-xs text-muted-foreground">
-                自动排障记录可在“运行记录”的持续监控事件中查看；事件不会因重启而消失。
+                展开事件查看原因、恢复结论和 Agent
+                过程；历史事件不影响当前状态展示。
               </p>
             </div>
           </details>
@@ -460,7 +483,7 @@ export function VerificationMonitor({
           value={data.snapshot}
           live
           stale={!!error || now - Date.parse(data.lastSeenAt) > 120000}
-          recovery={recoveries[0]}
+          recoveries={recoveries}
           recovering={
             submitting ||
             !!recoveryLoadError ||
