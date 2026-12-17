@@ -736,6 +736,23 @@ function SuiteWorkspace({
         </TabsContent>
 
         <TabsContent value="overview" className="flex flex-col gap-4 pt-2">
+          <VerificationMonitor
+            key={suite.id}
+            suiteId={suite.id}
+            blocked={
+              runsLoading ||
+              suite.status === 'running' ||
+              (runs ?? []).some(isVerificationActive)
+            }
+            onOpenSession={onOpenSession}
+            enabled={
+              (
+                suite.profileJson?.long_running as
+                  | { enabled?: boolean }
+                  | undefined
+              )?.enabled === true
+            }
+          />
           {runError && (
             <VerificationLoadError
               error={runError}
@@ -861,21 +878,6 @@ function SuiteWorkspace({
               </VerificationSection>
             )
           )}
-
-          <VerificationMonitor
-            key={suite.id}
-            suiteId={suite.id}
-            hidden={runsLoading}
-            blocked={suite.status === 'running' || (runs ?? []).some(isVerificationActive)}
-            onOpenSession={onOpenSession}
-            enabled={
-              (
-                suite.profileJson?.long_running as
-                  | { enabled?: boolean }
-                  | undefined
-              )?.enabled === true
-            }
-          />
 
           {!latest && !runsLoading && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">

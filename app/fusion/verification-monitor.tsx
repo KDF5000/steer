@@ -308,7 +308,7 @@ export function PersistentObservation({
 
         {live && recoveryBlocked && onRecover && (
           <p className="mt-3 text-xs text-muted-foreground">
-            当前验证正在执行，完成后可恢复常驻任务。
+            确认当前验证已结束后，可恢复常驻任务。
           </p>
         )}
         {live && activeRecovery && (
@@ -513,13 +513,11 @@ export function PersistentObservation({
 export function VerificationMonitor({
   suiteId,
   enabled = false,
-  hidden = false,
   blocked = false,
   onOpenSession,
 }: {
   suiteId: string;
   enabled?: boolean;
-  hidden?: boolean;
   blocked?: boolean;
   onOpenSession?: (sessionId: string) => void;
 }) {
@@ -606,8 +604,7 @@ export function VerificationMonitor({
       setSubmitting(false);
     }
   }
-  if (hidden || (!error && (data === undefined || (!data && !enabled))))
-    return null;
+  if (!enabled && !data && !error) return null;
   if (data) {
     return (
       <>
@@ -702,11 +699,17 @@ export function VerificationMonitor({
     <VerificationSection
       title="跨轮次持续任务观察"
       description={
-        error ? <span role="alert">{error}</span> : '尚未收到持续任务心跳。'
+        error ? (
+          <span role="alert">{error}</span>
+        ) : data === undefined ? (
+          '正在读取常驻任务状态…'
+        ) : (
+          '尚未收到持续任务心跳。'
+        )
       }
       action={
         <VerificationBadge tone={error ? 'warning' : 'neutral'}>
-          {error ? '无法确认' : '等待心跳'}
+          {error ? '无法确认' : data === undefined ? '读取中' : '等待心跳'}
         </VerificationBadge>
       }
     />
