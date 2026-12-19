@@ -438,7 +438,7 @@ export function VerificationSettings({
             <SettingsSection
               icon={Clock3}
               title="调度与排障"
-              description="先手动验证，再启用定时任务。定时任务按 UTC 触发，由 Skill 自动规划验证。"
+              description="先手动验证，再启用定时任务。定时任务按北京时间触发，由 Skill 自动规划验证。"
             >
               <SettingSwitch
                 label="定时运行"
@@ -449,9 +449,9 @@ export function VerificationSettings({
               {(draft.enabled || !!draft.scheduleCron) &&
                 textField(
                   'scheduleCron',
-                  'Cron 表达式（UTC）',
+                  'Cron 表达式（北京时间）',
                   '0 2 * * *',
-                  '使用 5 段表达式，例如每天 02:00 UTC。',
+                  '使用 5 段表达式，例如 0 2 * * * 表示北京时间每天凌晨 02:00。',
                 )}
               <SettingSwitch
                 label="失败后自动发起 AI 排障"

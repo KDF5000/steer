@@ -981,8 +981,8 @@ func (s *Server) scheduleVerificationRuns(ctx context.Context) {
 		}
 		return
 	}
-	now := time.Now().UTC()
-	slot := now.Format("2006-01-02T15:04")
+	now := time.Now().In(verificationScheduleLocation)
+	slot := now.Format("2006-01-02T15:04Z07:00")
 	for _, suite := range suites {
 		if ctx.Err() != nil {
 			return

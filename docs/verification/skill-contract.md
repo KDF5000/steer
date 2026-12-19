@@ -222,3 +222,7 @@ and zero failures for every case. Success also requires a newer authenticated
 heartbeat matching that generation, the original case inventory, unchanged peer
 generations and closure of the selected cohort's original incidents.
 An Agent's success message or process restart alone cannot confirm recovery.
+
+## 定时运行时区
+
+套件的五段 `scheduleCron` 表达式统一按北京时间（UTC+08:00）计算，与服务器或容器时区无关。例如 `0 2 * * *` 表示北京时间每天凌晨 02:00。星期、日期和月份也按北京时间匹配；调度去重分钟包含 `+08:00` 时区标记。保存已有表达式不做时间换算，历史运行时间戳保持不变。错过的触发时间不会因修改配置而自动补跑。

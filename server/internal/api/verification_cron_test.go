@@ -34,10 +34,42 @@ func TestVerificationCronMatches(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", tc.spec, err)
 		}
-		at, _ := time.Parse("2006-01-02T15:04", tc.at)
+		at, _ := time.ParseInLocation("2006-01-02T15:04", tc.at, verificationScheduleLocation)
 		if got := spec.matches(at); got != tc.want {
 			t.Errorf("%s at %s = %v, want %v", tc.spec, tc.at, got, tc.want)
 		}
+	}
+}
+
+func TestVerificationCronUsesBeijingTime(t *testing.T) {
+	cases := []struct {
+		spec, at string
+		want     bool
+	}{
+		{"0 2 * * *", "2026-12-18T18:00:00Z", true},
+		{"0 2 * * *", "2026-12-19T02:00:00Z", false},
+		{"0 2 * * *", "2026-12-19T02:00:00+08:00", true},
+		{"0 2 * * *", "2026-12-18T13:00:00-05:00", true},
+		{"0 2 * * 6", "2026-12-18T18:00:00Z", true},
+		{"0 0 1 * *", "2026-11-30T16:00:00Z", true},
+	}
+	for _, tc := range cases {
+		spec, err := parseVerificationCron(tc.spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at, err := time.Parse(time.RFC3339, tc.at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := spec.matches(at); got != tc.want {
+			t.Errorf("%s at %s = %v, want %v", tc.spec, tc.at, got, tc.want)
+		}
+	}
+	at, _ := time.Parse(time.RFC3339, "2026-12-18T18:00:00Z")
+	slot := at.In(verificationScheduleLocation).Format("2006-01-02T15:04Z07:00")
+	if slot != "2026-12-19T02:00+08:00" {
+		t.Fatalf("cron slot has incorrect timezone: %s", slot)
 	}
 }
 

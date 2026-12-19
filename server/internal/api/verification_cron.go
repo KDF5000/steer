@@ -8,8 +8,12 @@ import (
 )
 
 // verificationCron is a minimal 5-field cron spec (minute, hour, day-of-month,
-// month, day-of-week) evaluated in UTC. It supports "*", lists, ranges and
+// month, day-of-week) evaluated in Beijing time (UTC+08:00). It supports "*", lists, ranges and
 // step values, which covers the daily/weekly cadences verification suites use.
+// Beijing uses a fixed UTC+08:00 offset, independent of the host timezone
+// and of whether the container includes the system timezone database.
+var verificationScheduleLocation = time.FixedZone("Asia/Shanghai", 8*60*60)
+
 type verificationCron struct {
 	minute, hour, dom, month, dow cronField
 }
@@ -97,6 +101,7 @@ func parseVerificationCron(spec string) (verificationCron, error) {
 }
 
 func (c verificationCron) matches(t time.Time) bool {
+	t = t.In(verificationScheduleLocation)
 	if !c.minute.matches(t.Minute()) || !c.hour.matches(t.Hour()) || !c.month.matches(int(t.Month())) {
 		return false
 	}
