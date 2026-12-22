@@ -22,6 +22,8 @@ type feishuCardContext struct {
 	RuntimeID         string `json:"runtimeId"`
 	AgentID           string `json:"agentId"`
 	TaskID            string `json:"taskId,omitempty"`
+	InteractionID     string `json:"interactionId,omitempty"`
+	AttemptID         string `json:"attemptId,omitempty"`
 	ChallengeID       string `json:"challengeId,omitempty"`
 	InitiatorOpenID   string `json:"initiatorOpenId,omitempty"`
 	ChallengeKind     string `json:"challengeKind,omitempty"`
@@ -194,6 +196,11 @@ func (m *integrationManager) handleFeishuCardAction(ctx context.Context, integra
 	var snapshot feishuCardContext
 	if err := json.Unmarshal(card.Context, &snapshot); err != nil {
 		return err
+	}
+	if action == "approve_challenge" || action == "approve_challenge_all" || action == "reject_challenge" {
+		if card.Kind == "challenge" && snapshot.InteractionID != "" {
+			return m.resolveFeishuRuntimeApproval(ctx, integration, client, event, card, snapshot, action)
+		}
 	}
 	if action == "approve_challenge" || action == "approve_challenge_all" || action == "reject_challenge" {
 		if card.Kind != "challenge" || snapshot.ChallengeID == "" {

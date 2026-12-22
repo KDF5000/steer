@@ -121,7 +121,11 @@ func feishuChallengeCard(token, kind, title, provider, summary, authURL, initiat
 	case "approved":
 		elements = append(elements, feishuElement{"tag": "hr"}, feishuMarkdown("✅ **已批准并继续执行**"))
 	case "approved_all":
-		elements = append(elements, feishuElement{"tag": "hr"}, feishuMarkdown("✅ **已批准，本会话后续非白名单命令将自动放行**"))
+		text := "✅ **已批准，本会话后续非白名单命令将自动放行**"
+		if kind == "runtime_approval" {
+			text = "✅ **已批准，本会话中由你发起的后续 Runtime 审批将自动放行**"
+		}
+		elements = append(elements, feishuElement{"tag": "hr"}, feishuMarkdown(text))
 	case "rejected":
 		elements = append(elements, feishuElement{"tag": "hr"}, feishuMarkdown("❌ **已拒绝**"))
 	case "expired":
@@ -176,7 +180,14 @@ func feishuChallengeCard(token, kind, title, provider, summary, authURL, initiat
 				"size":      "medium",
 				"behaviors": feishuCallback("reject_challenge", token),
 			}
-			elements = append(elements, buttonRow(approveBtn, allowAllBtn, rejectBtn))
+			if kind == "runtime_approval" {
+				allowAllBtn["text"] = feishuText("本次会话始终允许")
+			}
+			if kind == "runtime_reject_only" {
+				elements = append(elements, buttonRow(rejectBtn))
+			} else {
+				elements = append(elements, buttonRow(approveBtn, allowAllBtn, rejectBtn))
+			}
 		}
 	}
 

@@ -128,23 +128,7 @@ func (s *Server) autoApproveRun(ctx context.Context, wid string, run relay.Run, 
 	if run.Status != relay.RunRunning || run.CancelRequestedAt != nil {
 		return false, nil
 	}
-	pending := map[string]bool{}
-	for _, event := range events {
-		var data struct {
-			ID            string `json:"id"`
-			InteractionID string `json:"interaction_id"`
-			Kind          string `json:"kind"`
-		}
-		if event.Type == "interaction.requested" && event.AttemptID == run.Attempt.ID {
-			_ = json.Unmarshal(event.Data, &data)
-			if data.Kind == "approval" {
-				pending[data.ID] = true
-			}
-		} else if event.Type == "interaction.resolved" {
-			_ = json.Unmarshal(event.Data, &data)
-			delete(pending, data.InteractionID)
-		}
-	}
+	pending := pendingRunApprovals(run, events)
 	if len(pending) == 0 {
 		return false, nil
 	}
@@ -200,4 +184,25 @@ func (s *Server) autoApproveRun(ctx context.Context, wid string, run relay.Run, 
 		return nil
 	})
 	return resolved, err
+}
+
+func pendingRunApprovals(run relay.Run, events []relay.Event) map[string]bool {
+	pending := map[string]bool{}
+	for _, event := range events {
+		var data struct {
+			ID            string `json:"id"`
+			InteractionID string `json:"interaction_id"`
+			Kind          string `json:"kind"`
+		}
+		if event.Type == "interaction.requested" && event.AttemptID == run.Attempt.ID {
+			_ = json.Unmarshal(event.Data, &data)
+			if data.Kind == "approval" && data.ID != "" {
+				pending[data.ID] = true
+			}
+		} else if event.Type == "interaction.resolved" {
+			_ = json.Unmarshal(event.Data, &data)
+			delete(pending, data.InteractionID)
+		}
+	}
+	return pending
 }

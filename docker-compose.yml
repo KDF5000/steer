@@ -38,9 +38,9 @@ services:
       context: .
       dockerfile: deploy/relay/Dockerfile
       args:
-        RELAY_VERSION: ${RELAY_VERSION:-v0.8.5}
+        RELAY_VERSION: ${RELAY_VERSION:-v0.8.8}
         GOPROXY: ${GO_MODULE_PROXY:-https://goproxy.cn,https://proxy.golang.org}
-    image: steer-relay-server:${RELAY_VERSION:-v0.8.5}
+    image: steer-relay-server:${RELAY_VERSION:-v0.8.8}
     restart: unless-stopped
     init: true
     environment:

@@ -3,7 +3,7 @@
 FROM golang:1.26-alpine AS build
 WORKDIR /src
 
-ARG RELAY_VERSION=v0.8.5
+ARG RELAY_VERSION=v0.8.8
 ARG GOPROXY=https://goproxy.cn,https://proxy.golang.org
 ENV GOPROXY=${GOPROXY}
 # Use the release checksums already pinned by Steer. go install package@version

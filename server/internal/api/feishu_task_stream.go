@@ -49,6 +49,8 @@ func feishuTaskAnswer(projection runProjection) string {
 func (m *integrationManager) watchFeishuTask(ctx context.Context, integration store.WorkspaceIntegration, client *lark.Client, bot channeltypes.Channel, msg *channeltypes.NormalizedMessage, task store.Task, eventID, threadKey, notice string) error {
 	var reply *feishuLiveReply
 	cardFailed := false
+	nextApprovalCheck := time.Time{}
+	sentApprovals := map[string]bool{}
 	var lastPatchAt time.Time
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -58,6 +60,12 @@ func (m *integrationManager) watchFeishuTask(ctx context.Context, integration st
 			return err
 		}
 		done := terminal(projection.Run.Status)
+		if projection.Run.Status == relay.RunRunning && projection.Run.CancelRequestedAt == nil && time.Now().After(nextApprovalCheck) {
+			if err := m.sendFeishuRuntimeApprovals(ctx, integration, client, bot, msg, task, threadKey, projection, sentApprovals); err != nil {
+				nextApprovalCheck = time.Now().Add(5 * time.Second)
+				slog.Warn("Could not deliver Feishu runtime approval", "task_id", task.ID, "error", err)
+			}
+		}
 		answer := ""
 		if done {
 			answer = feishuTaskAnswer(projection)

@@ -18,12 +18,17 @@ type IntegrationCard struct {
 }
 
 func (s *Store) CreateIntegrationCard(ctx context.Context, card IntegrationCard) (IntegrationCard, error) {
-	card.ID = uuid.NewString()
+	if card.ID == "" {
+		card.ID = uuid.NewString()
+	}
 	// Expired interaction bindings are no longer useful; keep storage bounded.
 	if _, err := s.pool.Exec(ctx, `DELETE FROM integration_cards WHERE expires_at < now()`); err != nil {
 		return card, err
 	}
-	err := s.pool.QueryRow(ctx, `INSERT INTO integration_cards(id,integration_id,chat_id,thread_key,kind,context) VALUES($1,$2,$3,$4,$5,$6) RETURNING expires_at`, card.ID, card.IntegrationID, card.ChatID, card.ThreadKey, card.Kind, card.Context).Scan(&card.ExpiresAt)
+	err := s.pool.QueryRow(ctx, `INSERT INTO integration_cards(id,integration_id,chat_id,thread_key,kind,context) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING RETURNING expires_at`, card.ID, card.IntegrationID, card.ChatID, card.ThreadKey, card.Kind, card.Context).Scan(&card.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s.IntegrationCard(ctx, card.IntegrationID, card.ID)
+	}
 	return card, err
 }
 

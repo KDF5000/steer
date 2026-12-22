@@ -546,7 +546,7 @@ ZIP 的可执行权限会保留；旧包中以 shebang 开头的文本脚本也�
 
 联合开发使用仓库根目录的本地 Go workspace（`server` 与 `../relay`）。
 完整 Skill 支持要求 Relay `v0.5.15` 或更新版本。`server/go.mod`、
-`.env.example` 和 Compose/Dockerfile 的默认版本统一使用 `v0.8.5`；
+`.env.example` 和 Compose/Dockerfile 的默认版本统一使用 `v0.8.8`；
 已有部署若配置了 `RELAY_VERSION`，升级时也需更新该覆盖值。
 
 ### 更新 AgentBuddy Skill
