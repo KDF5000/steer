@@ -237,22 +237,27 @@ func buildVerificationPrompt(suite store.VerificationSuite, run store.Verificati
 	b.WriteString(verificationReportContract)
 	b.WriteString("\n```\n")
 	b.WriteString(verificationTriageWritingGuide)
+	b.WriteString(verificationDiagnosisWorkflow)
 	b.WriteString("\nFinish with a short human-readable summary (verdict, key metrics, failures and what you did about them).\n")
 	return b.String()
 }
 
 func buildVerificationTriagePrompt(suite store.VerificationSuite, run store.VerificationRun) string {
 	contextJSON, _ := json.MarshalIndent(map[string]any{
-		"run_id":        run.ID,
-		"stage":         run.Stage,
-		"commit_from":   run.CommitFrom,
-		"commit_to":     run.CommitTo,
-		"error_message": run.ErrorMessage,
-		"artifacts_dir": run.ArtifactsDir,
-		"log_tail":      tailRunes(run.LogTail, 8000),
-		"execution":     summarizeVerificationExecutionForTriage(run.ExecutionJSON),
-		"verdict":       json.RawMessage(rawOrEmpty(run.VerdictJSON)),
-		"inline_triage": json.RawMessage(rawOrEmpty(run.TriageJSON)),
+		"run_id":                run.ID,
+		"stage":                 run.Stage,
+		"commit_from":           run.CommitFrom,
+		"commit_to":             run.CommitTo,
+		"error_message":         run.ErrorMessage,
+		"artifacts_dir":         run.ArtifactsDir,
+		"log_tail":              tailRunes(run.LogTail, 8000),
+		"execution":             summarizeVerificationExecutionForTriage(run.ExecutionJSON),
+		"failed_instance_index": diagnosisFailureIndex(run.ExecutionJSON),
+		"verdict":               json.RawMessage(rawOrEmpty(run.VerdictJSON)),
+		"inline_triage":         boundedDiagnosisContext(run.TriageJSON),
+		"target_repo_url":       suite.TargetRepoURL,
+		"target_branch":         suite.TargetBranch,
+		"verification_repo_url": suite.VerificationRepoURL,
 	}, "", "  ")
 	var b strings.Builder
 	b.WriteString("Analyze verification run ")
@@ -264,6 +269,11 @@ func buildVerificationTriagePrompt(suite store.VerificationSuite, run store.Veri
 	b.WriteString("Recorded run context (a starting index, not sufficient evidence by itself):\n```json\n")
 	b.Write(contextJSON)
 	b.WriteString("\n```\n")
+	if len(suite.ProfileJSON) <= 64*1024 && json.Valid(suite.ProfileJSON) {
+		b.WriteString("Hosted profile for read-only diagnosis (preserve the original run's resolved profile and asset revision):\n```json\n")
+		b.Write(suite.ProfileJSON)
+		b.WriteString("\n```\n")
+	}
 	b.WriteString("First check the recorded verdict; a passing run need not have a fault. Use the run artifacts under the artifacts directory, the diagnostics bundle and the code diff for the verified commit range. A failed assertion, timeout or error code is the symptom to investigate, not an acceptable root cause. Trace each failed operation across test/SDK, RPC/proxy, serving process and dependencies; correlate timestamps, request/object identifiers, process generations and hosts, map opaque status codes to their source branch, and compare successful evidence where useful. Determine whether this is a code_regression, an environment problem or a test_issue, identify suspect commits and code lines, and give concrete fix suggestions. If evidence is missing, collect it now with the Skill's read-only diagnostic tools instead of guessing. Do not stop at restating the failed Case.\n")
 	b.WriteString("Create a bounded evidence package: retain the exact log excerpts used, a log index describing host/time range/query, and the diagnostic bundle. Declare those files in `.relay/artifacts.json` together with triage_report.json. Populate log_references so the UI can expose both the original log URL/path and the uploaded Relay artifact. Never put credentials or secret query parameters in the report.\n")
 	b.WriteString("Write the structured result to `triage_report.json` in the working directory and declare it in `.relay/artifacts.json`:\n")
@@ -273,6 +283,7 @@ func buildVerificationTriagePrompt(suite store.VerificationSuite, run store.Veri
 		b.WriteString("\nThis is a persistent workload incident, possibly outside a daily run. Inspect the bounded structured observation above and the persistent controller/driver evidence in the run artifacts. Diagnose read-only; do not restart, clean data, resolve incidents, upgrade or inject faults. Identify first occurrence, process generation, SDK/asset identity and possible server version range; distinguish evidence gaps from regressions. Return triage_report.json as usual.\n")
 	}
 	b.WriteString(verificationTriageWritingGuide)
+	b.WriteString(verificationDiagnosisWorkflow)
 	return b.String()
 }
 
@@ -595,7 +606,7 @@ func applyVerificationReport(run *store.VerificationRun, report verificationRepo
 	run.VerdictJSON = rawOrEmpty(report.Verdict)
 	run.ChaosJSON = rawOrEmpty(report.Chaos)
 	run.InfraJSON = rawOrEmpty(report.Infra)
-	run.TriageJSON = rawOrEmpty(report.Triage)
+	run.TriageJSON = rawOrEmpty(stripAgentDiagnosisReview(report.Triage))
 
 	// The oracle verdict is authoritative when it disagrees with the Agent's
 	// summary status.
@@ -945,6 +956,16 @@ func (s *Server) syncPendingVerificationTriage(ctx context.Context) {
 }
 
 func (s *Server) syncVerificationTriage(ctx context.Context, run store.VerificationRun) {
+	release, err := s.store.TryConversationLock(ctx, run.WorkspaceID, "verification-triage-sync:"+run.ID)
+	if err != nil {
+		return
+	}
+	defer release()
+	current, err := s.store.GetVerificationRun(ctx, run.WorkspaceID, run.ID)
+	if err != nil || current.TriageStatus != "running" || current.TriageTaskID != run.TriageTaskID {
+		return
+	}
+	run = current
 	task, err := s.store.Task(ctx, run.WorkspaceID, run.TriageTaskID)
 	if err != nil {
 		return
@@ -961,14 +982,45 @@ func (s *Server) syncVerificationTriage(ctx context.Context, run store.Verificat
 			report = *projection.Error
 		}
 	}
-	if files, err := s.verificationArtifactsNamed(ctx, run.WorkspaceID, projection, []string{"triage_report.json"}); err == nil {
-		if raw, ok := files["triage_report.json"]; ok && json.Valid(raw) {
-			_ = s.store.LinkVerificationRunTriage(ctx, run.WorkspaceID, run.ID, status, run.TriageTaskID, run.TriageSessionID, report)
-			_ = s.store.UpdateVerificationRunTriageJSON(ctx, run.WorkspaceID, run.ID, raw)
-			return
+	artifacts := map[string]bool{}
+	for _, artifact := range projection.Artifacts {
+		if artifact.ID != "" {
+			artifacts[artifact.Name] = true
 		}
 	}
-	_ = s.store.LinkVerificationRunTriage(ctx, run.WorkspaceID, run.ID, status, run.TriageTaskID, run.TriageSessionID, report)
+	if run.RelayRunID != "" {
+		if original, err := s.syncRelayRun(ctx, run.WorkspaceID, run.RelayRunID); err == nil {
+			for _, artifact := range original.Artifacts {
+				if artifact.ID != "" {
+					artifacts[artifact.Name] = true
+				}
+			}
+		}
+	}
+	files, _ := s.verificationArtifactsNamed(ctx, run.WorkspaceID, projection, []string{"triage_report.json"})
+	raw, review := reviewVerificationDiagnosis(files["triage_report.json"], run, artifacts)
+	if err := s.store.LinkVerificationRunTriage(ctx, run.WorkspaceID, run.ID, status, run.TriageTaskID, run.TriageSessionID, report); err != nil {
+		return
+	}
+	if err := s.store.UpdateVerificationRunTriageJSON(ctx, run.WorkspaceID, run.ID, raw); err != nil {
+		return
+	}
+	// A task completing is distinct from a complete evidence workflow. One
+	// read-only follow-up fills structural gaps; it never replays verification.
+	if shouldFollowupDiagnosis(status, review) {
+		raw = setDiagnosisFollowup(raw)
+		if err := s.store.UpdateVerificationRunTriageJSON(ctx, run.WorkspaceID, run.ID, raw); err != nil {
+			return
+		}
+		run.TriageJSON = raw
+		run.TriageStatus = "completed"
+		run.TriageReport = report
+		if suite, err := s.store.GetVerificationSuite(ctx, run.WorkspaceID, run.SuiteID); err == nil {
+			if _, err := s.startVerificationTriage(ctx, suite, run); err != nil {
+				slog.Warn("verification diagnosis follow-up", "run_id", run.ID, "error", err)
+			}
+		}
+	}
 }
 
 // scheduleVerificationRuns triggers due cron suites. Each cron minute is

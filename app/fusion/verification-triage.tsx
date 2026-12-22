@@ -149,15 +149,21 @@ export function VerificationTriage({
   );
   const hasContent = hasStructured || !!report;
   const state = run.triageStatus || 'none';
+  const review = triage?.diagnostic_review;
+  const investigations = triage?.investigations ?? [];
   // An inline run analysis is available even without a separate triage task.
   // Never turn a failed/running triage task into a completed one based on old content.
   const label =
     state === 'running'
-      ? '分析中'
+      ? review?.followup_count
+        ? '补充排查中'
+        : '分析中'
       : state === 'failed'
         ? '本次分析失败'
         : state === 'completed'
-          ? '分析完成'
+          ? review?.complete === false
+            ? '排查流程待完善'
+            : '分析完成'
           : hasContent
             ? '已有运行分析'
             : '尚未分析';
@@ -174,7 +180,11 @@ export function VerificationTriage({
       probable: '高概率原因',
       inconclusive: '证据不足',
     } as Record<string, string>
-  )[triage?.diagnosis_status ?? ''];
+  )[
+    review?.complete === false && triage?.diagnosis_status === 'confirmed'
+      ? ''
+      : (triage?.diagnosis_status ?? '')
+  ];
   const retry = state === 'failed' || state === 'completed' || hasContent;
 
   return (
@@ -220,6 +230,68 @@ export function VerificationTriage({
         )}
       </div>
       <div className="space-y-5 p-4 @lg:p-5">
+        {investigations.length > 0 && (
+          <div>
+            <p className="mb-2 text-xs font-medium">
+              排查步骤 · {investigations.length} 组调查
+            </p>
+            <div className="grid grid-cols-2 gap-2 @lg:grid-cols-5">
+              {[
+                ['locate_failure', '定位首次失败'],
+                ['collect_evidence', '定向采集证据'],
+                ['trace_mechanism', '追踪源码机制'],
+                ['verify_timing', '复核实际耗时'],
+                ['assess_conclusion', '复核原因结论'],
+              ].map(([id, title]) => {
+                const states = investigations.map(
+                  (item) => item.steps?.find((step) => step.id === id)?.status,
+                );
+                const completed = states.filter(
+                  (status) => status === 'completed',
+                ).length;
+                const unavailable = states.filter(
+                  (status) => status === 'unavailable',
+                ).length;
+                const skipped = states.filter(
+                  (status) => status === 'not_applicable',
+                ).length;
+                const missing =
+                  states.length - completed - unavailable - skipped;
+                return (
+                  <div
+                    key={id}
+                    className="rounded-lg border border-border bg-muted/30 px-3 py-2.5"
+                  >
+                    <p className="text-xs font-medium">{title}</p>
+                    <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
+                      {completed} 完成
+                      {unavailable > 0 && ` · ${unavailable} 证据不足`}
+                      {skipped > 0 && ` · ${skipped} 不适用`}
+                      {missing > 0 && ` · ${missing} 未记录`}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        {review && !review.complete && (
+          <div className="rounded-lg border border-border bg-muted/40 px-4 py-3">
+            <p className="text-sm font-medium">
+              {state === 'running'
+                ? '正在补充证据与分析步骤'
+                : '当前诊断还有未完成的检查'}
+            </p>
+            <p className="mt-1 text-xs leading-6 text-muted-foreground">
+              这是排障流程的检查结果，测试门禁保持原判定。检查覆盖步骤与证据引用，不能替代对根因的人工核实。
+            </p>
+            <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-6 text-muted-foreground">
+              {review.issues.map((issue, index) => (
+                <li key={index}>{issue}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         {(state === 'running' || state === 'failed') && hasContent && (
           <p className="text-xs text-muted-foreground">
             {state === 'running'

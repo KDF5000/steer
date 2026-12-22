@@ -1771,6 +1771,23 @@ export interface VerificationSuiteInput {
 }
 
 export interface VerificationTriageRecord {
+  investigations?: Array<{
+    case_ids: string[];
+    steps: Array<{
+      id: string;
+      status: 'completed' | 'unavailable' | 'not_applicable';
+      observations?: string[];
+      evidence_refs?: string[];
+      source_refs?: string[];
+      commands?: string[];
+      reason?: string;
+    }>;
+  }>;
+  diagnostic_review?: {
+    complete: boolean;
+    issues: string[];
+    followup_count: number;
+  };
   category?: string;
   diagnosis_status?: string;
   root_cause?: string;
