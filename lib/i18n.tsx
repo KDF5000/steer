@@ -70,7 +70,7 @@ const zhCN: Record<string, string> = {
   'The recipient can accept the invitation in Shared with me after signing in.':
     '对方登录后，可在「与我共享」中接受邀请。',
   'The recipient can accept the invitation in Automation after signing in.':
-    '对方登录后，可在「自动化」页面中接受邀请。',
+    '对方登录后，可在「自动化审查」页面中接受邀请。',
   'Invitation sent to {email}.': '已向 {email} 发送邀请。',
   'Confirm revoke': '确认撤销',
   Ownership: '归属',
@@ -154,9 +154,9 @@ const zhCN: Record<string, string> = {
   'Manage experimental features available in this workspace.':
     '管理当前工作区可用的实验功能。',
   'Configure MR review workflows in Automation, with manual or webhook triggers.':
-    '在自动化中配置 MR 审查流程，支持手动发起和 Webhook 自动触发。',
+    '在「自动化审查」中配置 MR 审查流程，支持手动发起和 Webhook 自动触发。',
   'Enabling adds Automation to the sidebar. Disabling hides the entry without pausing review workflows.':
-    '开启后，侧栏显示“自动化”入口。关闭仅隐藏入口，不会暂停审查流程。',
+    '开启后，侧栏显示「自动化审查」入口。关闭仅隐藏入口，不会暂停审查流程。',
   'Show Verification in the sidebar. Scheduled verification runs continue when the entry is hidden.':
     '在侧栏显示“持续验证”入口。隐藏入口后，定时验证仍会继续运行。',
 
@@ -531,7 +531,7 @@ const zhCN: Record<string, string> = {
   Settings: '设置',
   Labs: '实验室',
   Verification: '持续验证',
-  Automation: '自动化',
+  Automation: '自动化审查',
   Experimental: '实验',
   'Experimental features': '实验功能',
   'Enable experimental features to try them in this workspace.':
@@ -544,7 +544,7 @@ const zhCN: Record<string, string> = {
   'Agent review is not enabled in this stage.': '当前阶段不执行 Agent Review。',
   'Merge requests are synced; reviews run on demand.':
     'Merge Requests 会同步到本地，可按需发起审查。',
-  'Open automation': '进入自动化',
+  'Open automation': '进入自动化审查',
   'Could not save the experiment preference.':
     '无法保存实验开关，请检查浏览器存储权限。',
   'Connect Codebase and fetch merge requests. Agent review is not enabled yet.':
