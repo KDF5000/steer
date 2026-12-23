@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Geist, Geist_Mono } from 'next/font/google';
 import { I18nProvider } from '@/lib/i18n';
+import 'katex/dist/katex.min.css';
 import './globals.css';
 
 const geistSans = Geist({

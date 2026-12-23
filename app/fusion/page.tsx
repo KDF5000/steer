@@ -98,7 +98,7 @@ import {
   workspaceImageSource,
 } from '@/lib/linked-files';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { messageRehypePlugins, messageRemarkPlugins } from '@/lib/message-markdown';
 import { MessageFlowchartPre } from '@/components/message-flowchart';
 import {
   Sidebar,
@@ -546,7 +546,8 @@ const Markdown = memo(function Markdown({
     <MarkdownWorkspaceContext.Provider value={workspace}>
       <div className="ws-markdown">
         <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
+          remarkPlugins={messageRemarkPlugins}
+          rehypePlugins={messageRehypePlugins}
           urlTransform={(url, key, node) =>
             ((onOpenWorkspaceFile && key === 'href' && node.tagName === 'a') ||
               (workspaceRunId && key === 'src' && node.tagName === 'img')) &&
