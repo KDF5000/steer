@@ -14,6 +14,7 @@ import {
 import { useI18n } from '@/lib/i18n';
 import {
   steer,
+  type CodebaseCalibrationScope,
   type CodebaseCalibrationStats,
   type CodebaseRepositoryRecord,
   type CodebaseWorkflowRecord,
@@ -77,6 +78,7 @@ export function CodebaseCalibrationView({
   const { t, language } = useI18n();
   const isZh = language.startsWith('zh');
   const [days, setDays] = useState<number>(30);
+  const [scope, setScope] = useState<CodebaseCalibrationScope>('mr');
   const [repoId, setRepoId] = useState<string>('');
   const [workflowId, setWorkflowId] = useState<string>('');
   const [stats, setStats] = useState<CodebaseCalibrationStats | null>(null);
@@ -97,6 +99,7 @@ export function CodebaseCalibrationView({
       .codebaseCalibration(
         {
           days,
+          scope,
           repoId: repoId || undefined,
           workflowId: workflowId || undefined,
         },
@@ -119,9 +122,14 @@ export function CodebaseCalibrationView({
         }
       });
     return () => controller.abort();
-  }, [active, days, repoId, workflowId, refreshNonce]);
+  }, [active, days, scope, repoId, workflowId, refreshNonce]);
 
   const ov = stats?.overview;
+  const activeScope: CodebaseCalibrationScope = stats?.scope ?? scope;
+  const isMrScope = activeScope === 'mr';
+  const scopedDenominator = ov
+    ? ov.structuredRuns || ov.scopedSucceeded || ov.succeededRuns
+    : 0;
   const maxDaily = Math.max(
     1,
     ...(stats?.dailyTrend.map((d) => d.totalRuns) ?? [1]),
@@ -172,6 +180,44 @@ export function CodebaseCalibrationView({
               </option>
             ))}
           </select>
+
+          <fieldset
+            aria-label={isZh ? '统计口径' : 'Calibration scope'}
+            className="inline-flex h-8 items-center rounded-md border border-border bg-muted/40 p-0.5 text-xs"
+          >
+            <button
+              type="button"
+              onClick={() => setScope('mr')}
+              className={`h-7 rounded px-2.5 transition-colors ${
+                scope === 'mr'
+                  ? 'bg-background font-medium text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+              title={
+                isZh
+                  ? '每个 MR 仅取最后一次成功审查，排除多轮中间提交对一致率的稀释'
+                  : 'Use only the latest succeeded review per MR so intermediate push rounds do not dilute consistency'
+              }
+            >
+              {isZh ? '按 MR 终轮' : 'Per MR (final)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setScope('run')}
+              className={`h-7 rounded px-2.5 transition-colors ${
+                scope === 'run'
+                  ? 'bg-background font-medium text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+              title={
+                isZh
+                  ? '按所有成功运行的审查轮次全量统计'
+                  : 'Aggregate across all succeeded review runs'
+              }
+            >
+              {isZh ? '按全部 Run' : 'All runs'}
+            </button>
+          </fieldset>
         </div>
 
         <button
@@ -218,8 +264,8 @@ export function CodebaseCalibrationView({
               </div>
               <div className="mt-1.5 text-xs text-muted-foreground">
                 {isZh
-                  ? `成功 ${ov.succeededRuns} · 失败 ${ov.failedRuns} · 跳过 ${ov.skippedRuns} · 结构化 ${ov.structuredRuns}`
-                  : `Succeeded ${ov.succeededRuns} · Failed ${ov.failedRuns} · Skipped ${ov.skippedRuns} · JSON ${ov.structuredRuns}`}
+                  ? `成功 ${ov.succeededRuns} · 失败 ${ov.failedRuns} · 跳过 ${ov.skippedRuns} · ${isMrScope ? `终轮结构化 ${ov.structuredRuns}` : `结构化 ${ov.structuredRuns}`}`
+                  : `Succeeded ${ov.succeededRuns} · Failed ${ov.failedRuns} · Skipped ${ov.skippedRuns} · ${isMrScope ? `Final JSON ${ov.structuredRuns}` : `JSON ${ov.structuredRuns}`}`}
               </div>
             </div>
 
@@ -230,14 +276,11 @@ export function CodebaseCalibrationView({
               </div>
               <div className="mt-2 flex items-baseline gap-2">
                 <span className="text-2xl font-semibold text-emerald-600 dark:text-emerald-400">
-                  {formatPct(
-                    ov.autoApproveEligibleRuns,
-                    ov.structuredRuns || ov.succeededRuns,
-                  )}
+                  {formatPct(ov.autoApproveEligibleRuns, scopedDenominator)}
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  {ov.autoApproveEligibleRuns} /{' '}
-                  {ov.structuredRuns || ov.succeededRuns}
+                  {ov.autoApproveEligibleRuns} / {scopedDenominator}
+                  {isMrScope ? (isZh ? ' MR' : ' MRs') : ''}
                 </span>
               </div>
               <div className="mt-1.5 text-xs text-muted-foreground">
@@ -303,7 +346,7 @@ export function CodebaseCalibrationView({
                 <span className="text-xs text-muted-foreground">
                   {formatPct(
                     ov.blockedRuns + ov.humanRequiredRuns,
-                    ov.structuredRuns || ov.succeededRuns,
+                    scopedDenominator,
                   )}
                 </span>
               </div>
@@ -337,9 +380,16 @@ export function CodebaseCalibrationView({
 
           {/* Calibration Matrix: Risk Level x Merge Policy */}
           <section className="rounded-lg border border-border bg-card p-4">
-            <h3 className="mb-3 text-sm font-medium">
-              {t('Risk × Merge policy matrix')}
-            </h3>
+            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-sm font-medium">
+                {t('Risk × Merge policy matrix')}
+              </h3>
+              <span className="text-[11px] text-muted-foreground">
+                {isZh
+                  ? `口径：${isMrScope ? '每 MR 终轮成功审查' : '全部成功 Run'} · 一致率 = 原 SHA 直接合入 / 已合入（放行档越高越好，block/人审档越低说明采纳修改越多）`
+                  : `Scope: ${isMrScope ? 'Final succeeded review per MR' : 'All succeeded runs'} · Consistency = Unchanged / Merged (higher is better for eligible/light; lower means higher fix adoption for block/required)`}
+              </span>
+            </div>
             {stats.matrix.length === 0 ? (
               <p className="text-xs text-muted-foreground">
                 {t('No calibration data yet.')}
@@ -356,7 +406,13 @@ export function CodebaseCalibrationView({
                         {isZh ? '合入路由 (merge_policy)' : 'Merge Policy'}
                       </th>
                       <th className="py-2 pr-3 text-right font-medium">
-                        {isZh ? '成功数' : 'Runs'}
+                        {isMrScope
+                          ? isZh
+                            ? 'MR 数'
+                            : 'MRs'
+                          : isZh
+                            ? '成功数'
+                            : 'Runs'}
                       </th>
                       <th className="py-2 pr-3 text-right font-medium">
                         {isZh ? '已合入' : 'Merged'}

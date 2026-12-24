@@ -295,9 +295,12 @@ export type CodebaseRunRecord = {
   createdAt: string;
 };
 
+export type CodebaseCalibrationScope = 'mr' | 'run';
+
 export type CodebaseCalibrationOverview = {
   totalRuns: number;
   succeededRuns: number;
+  scopedSucceeded: number;
   failedRuns: number;
   skippedRuns: number;
   structuredRuns: number;
@@ -362,6 +365,7 @@ export type CodebaseCalibrationDriftItem = {
 
 export type CodebaseCalibrationStats = {
   days: number;
+  scope: CodebaseCalibrationScope;
   overview: CodebaseCalibrationOverview;
   matrix: CodebaseCalibrationMatrixRow[];
   byRisk: CodebaseCalibrationRiskRow[];
@@ -1100,6 +1104,7 @@ export const steer = {
       workflowId?: string;
       repoId?: string;
       days?: number;
+      scope?: CodebaseCalibrationScope;
     },
     signal?: AbortSignal,
   ) =>
@@ -1108,6 +1113,7 @@ export const steer = {
         ...(query.workflowId ? { workflowId: query.workflowId } : {}),
         ...(query.repoId ? { repoId: query.repoId } : {}),
         ...(query.days !== undefined ? { days: String(query.days) } : {}),
+        ...(query.scope ? { scope: query.scope } : {}),
       })}`,
       { signal },
     ),

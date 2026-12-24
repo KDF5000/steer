@@ -5,15 +5,31 @@ import (
 	"time"
 )
 
+const (
+	CodebaseCalibrationScopeMR  = "mr"
+	CodebaseCalibrationScopeRun = "run"
+)
+
 type CodebaseCalibrationQuery struct {
 	WorkflowID string
 	RepoID     string
-	Days       int // 0 means all time
+	Days       int    // 0 means all time
+	Scope      string // "mr" (final succeeded run per MR, default) or "run" (all runs)
+}
+
+func NormalizeCodebaseCalibrationScope(raw string) string {
+	switch raw {
+	case CodebaseCalibrationScopeRun:
+		return CodebaseCalibrationScopeRun
+	default:
+		return CodebaseCalibrationScopeMR
+	}
 }
 
 type CodebaseCalibrationOverview struct {
 	TotalRuns                      int     `json:"totalRuns"`
 	SucceededRuns                  int     `json:"succeededRuns"`
+	ScopedSucceeded                int     `json:"scopedSucceeded"`
 	FailedRuns                     int     `json:"failedRuns"`
 	SkippedRuns                    int     `json:"skippedRuns"`
 	StructuredRuns                 int     `json:"structuredRuns"`
@@ -78,6 +94,7 @@ type CodebaseCalibrationDriftItem struct {
 
 type CodebaseCalibrationStats struct {
 	Days         int                            `json:"days"`
+	Scope        string                         `json:"scope"`
 	Overview     CodebaseCalibrationOverview    `json:"overview"`
 	Matrix       []CodebaseCalibrationMatrixRow `json:"matrix"`
 	ByRisk       []CodebaseCalibrationRiskRow   `json:"byRisk"`
@@ -88,8 +105,10 @@ type CodebaseCalibrationStats struct {
 // CodebaseCalibration computes shadow-mode calibration metrics and operational
 // review statistics for a workspace over the requested time window.
 func (s *Store) CodebaseCalibration(ctx context.Context, wid string, q CodebaseCalibrationQuery) (CodebaseCalibrationStats, error) {
+	scope := NormalizeCodebaseCalibrationScope(q.Scope)
 	stats := CodebaseCalibrationStats{
 		Days:         q.Days,
+		Scope:        scope,
 		Matrix:       []CodebaseCalibrationMatrixRow{},
 		ByRisk:       []CodebaseCalibrationRiskRow{},
 		DailyTrend:   []CodebaseCalibrationDailyRow{},
@@ -105,24 +124,28 @@ func (s *Store) CodebaseCalibration(ctx context.Context, wid string, q CodebaseC
   AND ($3::text='' OR repo_id=$3)
   AND ($4::timestamptz IS NULL OR created_at >= $4)`
 
-	// 1. Overview KPIs
+	scopedCTE := `WITH scoped_succeeded AS (
+  SELECT *
+  FROM codebase_runs
+  WHERE ` + baseFilter + ` AND status='succeeded'
+)`
+	if scope == CodebaseCalibrationScopeMR {
+		scopedCTE = `WITH scoped_succeeded AS (
+  SELECT DISTINCT ON (repo_id, mr_iid) *
+  FROM codebase_runs
+  WHERE ` + baseFilter + ` AND status='succeeded'
+  ORDER BY repo_id, mr_iid, created_at DESC, round DESC, id DESC
+)`
+	}
+
+	// 1a. Operational run-level overview KPIs
 	err := s.pool.QueryRow(ctx, `SELECT
   count(*),
   count(*) FILTER (WHERE status='succeeded'),
   count(*) FILTER (WHERE status='failed'),
   count(*) FILTER (WHERE status='skipped'),
-  count(*) FILTER (WHERE status='succeeded' AND review_json IS NOT NULL),
   count(DISTINCT (repo_id, mr_iid)),
   count(DISTINCT (repo_id, mr_iid)) FILTER (WHERE round >= 2),
-  count(*) FILTER (WHERE status='succeeded' AND review_track='fast'),
-  count(*) FILTER (WHERE status='succeeded' AND review_track='deep'),
-  count(*) FILTER (WHERE status='succeeded' AND merge_policy='auto_approve_eligible'),
-  count(*) FILTER (WHERE status='succeeded' AND merge_policy='auto_approve_eligible' AND merged_head_sha<>''),
-  count(*) FILTER (WHERE status='succeeded' AND merge_policy='auto_approve_eligible' AND merged_head_sha<>'' AND merged_head_sha=head_sha),
-  count(*) FILTER (WHERE status='succeeded' AND merge_policy='auto_approve_eligible' AND merged_head_sha<>'' AND merged_head_sha<>head_sha),
-  count(*) FILTER (WHERE status='succeeded' AND merge_policy='block'),
-  count(*) FILTER (WHERE status='succeeded' AND merge_policy='human_review_required'),
-  count(*) FILTER (WHERE status='succeeded' AND merge_policy='human_review_light'),
   COALESCE(AVG(EXTRACT(EPOCH FROM (finished_at - started_at))) FILTER (WHERE status='succeeded' AND started_at IS NOT NULL AND finished_at IS NOT NULL AND finished_at >= started_at), 0),
   COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (finished_at - started_at))) FILTER (WHERE status='succeeded' AND started_at IS NOT NULL AND finished_at IS NOT NULL AND finished_at >= started_at), 0),
   COALESCE(PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (finished_at - started_at))) FILTER (WHERE status='succeeded' AND started_at IS NOT NULL AND finished_at IS NOT NULL AND finished_at >= started_at), 0)
@@ -131,9 +154,33 @@ FROM codebase_runs WHERE `+baseFilter, wid, q.WorkflowID, q.RepoID, since).Scan(
 		&stats.Overview.SucceededRuns,
 		&stats.Overview.FailedRuns,
 		&stats.Overview.SkippedRuns,
-		&stats.Overview.StructuredRuns,
 		&stats.Overview.UniqueMRs,
 		&stats.Overview.MultiRoundMRs,
+		&stats.Overview.AvgDurationSec,
+		&stats.Overview.P50DurationSec,
+		&stats.Overview.P95DurationSec,
+	)
+	if err != nil {
+		return stats, err
+	}
+
+	// 1b. Calibration & policy overview KPIs (scoped by MR final round or all runs)
+	err = s.pool.QueryRow(ctx, scopedCTE+`
+SELECT
+  count(*),
+  count(*) FILTER (WHERE review_json IS NOT NULL),
+  count(*) FILTER (WHERE review_track='fast'),
+  count(*) FILTER (WHERE review_track='deep'),
+  count(*) FILTER (WHERE merge_policy='auto_approve_eligible'),
+  count(*) FILTER (WHERE merge_policy='auto_approve_eligible' AND merged_head_sha<>''),
+  count(*) FILTER (WHERE merge_policy='auto_approve_eligible' AND merged_head_sha<>'' AND merged_head_sha=head_sha),
+  count(*) FILTER (WHERE merge_policy='auto_approve_eligible' AND merged_head_sha<>'' AND merged_head_sha<>head_sha),
+  count(*) FILTER (WHERE merge_policy='block'),
+  count(*) FILTER (WHERE merge_policy='human_review_required'),
+  count(*) FILTER (WHERE merge_policy='human_review_light')
+FROM scoped_succeeded`, wid, q.WorkflowID, q.RepoID, since).Scan(
+		&stats.Overview.ScopedSucceeded,
+		&stats.Overview.StructuredRuns,
 		&stats.Overview.FastTrackRuns,
 		&stats.Overview.DeepTrackRuns,
 		&stats.Overview.AutoApproveEligibleRuns,
@@ -143,16 +190,14 @@ FROM codebase_runs WHERE `+baseFilter, wid, q.WorkflowID, q.RepoID, since).Scan(
 		&stats.Overview.BlockedRuns,
 		&stats.Overview.HumanRequiredRuns,
 		&stats.Overview.HumanLightRuns,
-		&stats.Overview.AvgDurationSec,
-		&stats.Overview.P50DurationSec,
-		&stats.Overview.P95DurationSec,
 	)
 	if err != nil {
 		return stats, err
 	}
 
 	// 2. Risk x MergePolicy calibration matrix
-	rows, err := s.pool.Query(ctx, `SELECT
+	rows, err := s.pool.Query(ctx, scopedCTE+`
+SELECT
   COALESCE(NULLIF(risk_level,''), 'unknown') AS rl,
   COALESCE(NULLIF(merge_policy,''), 'unknown') AS mp,
   count(*),
@@ -160,8 +205,7 @@ FROM codebase_runs WHERE `+baseFilter, wid, q.WorkflowID, q.RepoID, since).Scan(
   count(*) FILTER (WHERE merged_head_sha<>'' AND merged_head_sha=head_sha),
   count(*) FILTER (WHERE merged_head_sha<>'' AND merged_head_sha<>head_sha),
   COALESCE(AVG(EXTRACT(EPOCH FROM (finished_at - started_at))) FILTER (WHERE started_at IS NOT NULL AND finished_at IS NOT NULL AND finished_at >= started_at), 0)
-FROM codebase_runs
-WHERE `+baseFilter+` AND status='succeeded'
+FROM scoped_succeeded
 GROUP BY rl, mp
 ORDER BY rl, mp`, wid, q.WorkflowID, q.RepoID, since)
 	if err != nil {
@@ -181,7 +225,8 @@ ORDER BY rl, mp`, wid, q.WorkflowID, q.RepoID, since)
 	}
 
 	// 3. Risk distribution
-	rows, err = s.pool.Query(ctx, `SELECT
+	rows, err = s.pool.Query(ctx, scopedCTE+`
+SELECT
   COALESCE(NULLIF(risk_level,''), 'unknown') AS rl,
   count(*),
   count(*) FILTER (WHERE review_track='fast'),
@@ -190,8 +235,7 @@ ORDER BY rl, mp`, wid, q.WorkflowID, q.RepoID, since)
   count(*) FILTER (WHERE disposition='needs_human_review'),
   count(*) FILTER (WHERE disposition='no_confirmed_findings'),
   COALESCE(AVG(EXTRACT(EPOCH FROM (finished_at - started_at))) FILTER (WHERE started_at IS NOT NULL AND finished_at IS NOT NULL AND finished_at >= started_at), 0)
-FROM codebase_runs
-WHERE `+baseFilter+` AND status='succeeded'
+FROM scoped_succeeded
 GROUP BY rl
 ORDER BY rl`, wid, q.WorkflowID, q.RepoID, since)
 	if err != nil {
@@ -210,7 +254,7 @@ ORDER BY rl`, wid, q.WorkflowID, q.RepoID, since)
 		return stats, err
 	}
 
-	// 4. Daily trend
+	// 4. Daily trend (operational run volume per day)
 	rows, err = s.pool.Query(ctx, `SELECT
   to_char(date_trunc('day', created_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day,
   count(*),
@@ -242,14 +286,13 @@ LIMIT 30`, wid, q.WorkflowID, q.RepoID, since)
 		stats.DailyTrend[i], stats.DailyTrend[j] = stats.DailyTrend[j], stats.DailyTrend[i]
 	}
 
-	// 5. Recent auto_approve_eligible runs that were modified before merge
-	rows, err = s.pool.Query(ctx, `SELECT
+	// 5. Recent auto_approve_eligible runs/MRs that were modified before merge
+	rows, err = s.pool.Query(ctx, scopedCTE+`
+SELECT
   id, workflow_id, repo_path, mr_iid, mr_title, mr_url,
   COALESCE(NULLIF(risk_level,''), 'unknown'), head_sha, merged_head_sha, mr_merged_at, created_at
-FROM codebase_runs
-WHERE `+baseFilter+`
-  AND status='succeeded'
-  AND merge_policy='auto_approve_eligible'
+FROM scoped_succeeded
+WHERE merge_policy='auto_approve_eligible'
   AND merged_head_sha<>''
   AND merged_head_sha<>head_sha
 ORDER BY mr_merged_at DESC NULLS LAST, created_at DESC

@@ -21,6 +21,14 @@ func (s *Server) codebaseCalibration(w http.ResponseWriter, r *http.Request) {
 	}
 	workflowID := strings.TrimSpace(q.Get("workflowId"))
 	repoID := strings.TrimSpace(q.Get("repoId"))
+	scope := strings.TrimSpace(q.Get("scope"))
+	if scope == "" {
+		scope = store.CodebaseCalibrationScopeMR
+	}
+	if scope != store.CodebaseCalibrationScopeMR && scope != store.CodebaseCalibrationScopeRun {
+		writeCodebaseError(w, invalidCodebase("Invalid calibration scope (must be mr or run)."))
+		return
+	}
 	if len(workflowID) > 200 || len(repoID) > 200 {
 		writeCodebaseError(w, invalidCodebase("Invalid calibration filter."))
 		return
@@ -29,6 +37,7 @@ func (s *Server) codebaseCalibration(w http.ResponseWriter, r *http.Request) {
 		WorkflowID: workflowID,
 		RepoID:     repoID,
 		Days:       days,
+		Scope:      scope,
 	})
 	if err != nil {
 		writeCodebaseError(w, err)
