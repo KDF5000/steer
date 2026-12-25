@@ -1493,6 +1493,9 @@
   z-index: 2;
   top: 3px;
   left: 2px;
+}
+
+.ws-sidebar .ws-sidebar-disclosure {
   width: 26px;
   height: 26px;
   border-radius: 6px;
@@ -1500,18 +1503,18 @@
   color: #878890;
 }
 
-.ws-sidebar .ws-project-session-toggle:hover {
+.ws-sidebar .ws-sidebar-disclosure:hover {
   background: #e6e6e6;
   color: #4f5058;
 }
 
-.ws-sidebar .ws-project-session-toggle svg {
+.ws-sidebar .ws-sidebar-disclosure svg {
   width: 13px;
   height: 13px;
   transition: transform 140ms ease;
 }
 
-.ws-sidebar .ws-project-session-toggle[aria-expanded='true'] svg {
+.ws-sidebar .ws-sidebar-disclosure[aria-expanded='true'] svg {
   transform: rotate(90deg);
 }
 
@@ -10892,9 +10895,6 @@ button.ws-chat-response-meta:focus-visible {
   font-size: 11px;
   background: transparent;
 }
-.ws-project-session-toggle {
-  color: #8c929c;
-}
 .ws-sidebar .ws-session-list {
   margin-left: 13px;
   padding-left: 8px;
@@ -13851,3 +13851,32 @@ button.ws-chat-response-meta:focus-visible {
   font-size: 11.5px;
   text-align: right;
 }
+
+.ws-coordination { display:grid; gap:4px; margin:8px 0; color:var(--muted-foreground); font-size:12px; }
+.ws-coordination header,.ws-coordination button { display:flex; align-items:center; gap:6px; }
+.ws-coordination button { max-width:100%; text-align:left; border-radius:5px; padding:3px 5px; width:fit-content; text-decoration:none; }
+.ws-coordination-status { display:inline-flex; align-items:center; gap:6px; }
+.ws-coordination-status small { font:inherit; }
+.ws-coordination button:hover { background:transparent; text-decoration:none; }
+.ws-coordination button:not(:disabled):hover strong { color:var(--ws-accent); }
+.ws-coordination button strong { font-weight:500; color:var(--foreground); }
+.ws-coordination button svg,.ws-coord-nav svg { flex-shrink:0; }
+.ws-sidebar .ws-session-nav-item > .ws-coord-expander {
+  position: absolute;
+  z-index: 2;
+  top: 3px;
+  left: 2px;
+}
+.ws-sidebar .ws-session-nav-item:has(> .ws-coord-expander) > [data-slot='sidebar-menu-button'] {
+  min-width: 0;
+  padding-inline: 30px 40px;
+}
+.ws-sidebar .ws-session-nav-item:has(> .ws-coord-expander):hover > [data-slot='sidebar-menu-button'] {
+  background: var(--ws-sidebar-hover);
+}
+.ws-sidebar .ws-session-nav-item:has(> .ws-coord-expander) > [data-slot='sidebar-menu-button'][data-active]:not([data-active='false']) {
+  background: var(--ws-sidebar-active);
+}
+.ws-sidebar .ws-session-nav-item:focus-within > .ws-session-actions { visibility: visible; opacity: 1; pointer-events: auto; }
+.ws-coord-nav { margin: 1px 0 3px 14px; border-left: 1px solid var(--border); padding-left: 7px; }
+.ws-sidebar .ws-coord-nav [data-slot='sidebar-menu-button'] > svg { width: 13px; height: 13px; flex: none; }

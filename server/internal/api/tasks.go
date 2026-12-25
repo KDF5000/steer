@@ -332,6 +332,11 @@ func (s *Server) submitConversationTask(ctx context.Context, wid string, in chat
 	if err != nil {
 		return submittedTask{}, false, err
 	}
+	if in.coordination != nil {
+		if err := s.checkCoordinationSubmission(ctx, in, session); err != nil {
+			return submittedTask{}, false, err
+		}
+	}
 	if delegated && session.AgentID != owner.ID {
 		return submittedTask{}, false, taskRequestError{Status: http.StatusConflict, Message: "conversation Agent changed; reload before delegating"}
 	}
@@ -528,6 +533,12 @@ func (s *Server) submitConversationTask(ctx context.Context, wid string, in chat
 			childSession.WorkspaceKey = &request.Workspace.ReuseKey
 		}
 	}
+	coordination, err := s.prepareCoordination(ctx, &request, session, in, source, delegated || sharedGrant != nil)
+	if err != nil {
+		return submittedTask{}, false, err
+	}
+	messageContext.CoordinationWatch = coordination != nil
+	messageContext.CoordinationReport = source == "coordination.report"
 	run, err := s.submitRelayRun(ctx, request)
 	if err != nil {
 		return submittedTask{}, false, fmt.Errorf("submit Relay run: %w", err)
@@ -554,6 +565,11 @@ func (s *Server) submitConversationTask(ctx context.Context, wid string, in chat
 		idempotencyKey = &in.IdempotencyKey
 	}
 	task := store.Task{ID: uuid.NewString(), ConversationID: conversationID, RelayRunID: run.ID, AgentID: agent.ID, Source: source, IdempotencyKey: idempotencyKey, Status: string(run.Status), Metadata: in.Metadata, MessageContext: messageContext}
+	task.Coordination = coordination
+	if in.assignment != nil && in.assignment.New {
+		task.CreatedForParent = in.coordination.Parent
+		task.ChildTitle = in.assignment.Title
+	}
 	executionConversationID := conversationID
 	if childSession != nil {
 		task.ParentConversationID = &conversationID
@@ -622,6 +638,7 @@ func (s *Server) syncRelayRun(ctx context.Context, wid, runID string) (runProjec
 		if err := s.store.SaveRunUsage(ctx, wid, run, events); err != nil {
 			return runProjection{}, fmt.Errorf("sync usage: %w", err)
 		}
+		events = projectClaudeReplies(run, events)
 	}
 	content, lastSeq := visibleAssistantContent(run.Status, events, run.Result)
 	artifacts := []relay.Artifact{}

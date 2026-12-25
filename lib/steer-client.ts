@@ -418,6 +418,8 @@ export type ArtifactRecord = {
 };
 
 export type ChatSessionRecord = {
+  coordinationOwned?: boolean;
+  assignments?: import('./domain').CoordinationAssignment[];
   autoApprove?: boolean;
   modelOverride?: string | null;
   reasoningEffort?: string | null;
@@ -1499,8 +1501,8 @@ export const steer = {
       `/session-search?${query}`,
       { signal },
     ),
-  deleteSession: (sessionId: string) =>
-    request<ChatSessionRecord>(`/sessions/${encodeURIComponent(sessionId)}`, {
+  deleteSession: (sessionId: string, children: string[] = []) =>
+    request<ChatSessionRecord>(`/sessions/${encodeURIComponent(sessionId)}?${new URLSearchParams(children.map(id => ['child', id]))}`, {
       method: 'DELETE',
     }),
   shareSession: (sessionId: string) =>

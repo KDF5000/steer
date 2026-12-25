@@ -103,7 +103,7 @@ func (h *runEventHistory) add(event relay.Event) {
 	case strings.HasPrefix(event.Type, "run."), strings.HasPrefix(event.Type, "attempt."),
 		strings.HasPrefix(event.Type, "workspace."), strings.HasPrefix(event.Type, "interaction."),
 		strings.HasPrefix(event.Type, "assistant."), strings.Contains(event.Type, ".item.agentMessage."),
-		event.Type == "usage.updated":
+		event.Type == "usage.updated", event.Type == claudeResultEvent:
 		h.essential = append(h.essential, event)
 	default:
 		size := len(event.Data) + 256

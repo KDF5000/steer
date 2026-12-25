@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -195,7 +196,9 @@ func TestConversationRunAndArtifact(t *testing.T) {
 		t.Fatal(err)
 	}
 	shared, err := s.SharedConversationByToken(ctx, shareHash)
-	if err != nil || string(shared.Snapshot) != string(snapshot) || shared.SessionID != sessionID {
+	// PostgreSQL jsonb normalizes whitespace and object key order.
+	var want, got map[string]any
+	if err != nil || json.Unmarshal(snapshot, &want) != nil || json.Unmarshal(shared.Snapshot, &got) != nil || !reflect.DeepEqual(want, got) || shared.SessionID != sessionID {
 		t.Fatalf("invalid share: %+v, %v", shared, err)
 	}
 }

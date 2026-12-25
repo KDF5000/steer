@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Fragment,
   createContext,
   memo,
   useCallback,
@@ -19,6 +20,8 @@ import {
 } from 'react';
 import {
   AlertCircle,
+  CircleCheck,
+  Split,
   ArrowDown,
   ArrowUpRight,
   FileCode,
@@ -150,6 +153,8 @@ import {
   SelectItem,
   SelectTrigger,
 } from '@/components/ui/select';
+import { coordinationNavigation } from '@/lib/coordination-navigation';
+import { coordinationReplies } from '@/lib/coordination-replies';
 import { runFileChanges, splitWorkspaceDiff } from '@/lib/review';
 import { GettingStarted } from './getting-started';
 import { setInterfaceLanguage, useI18n } from '@/lib/i18n';
@@ -630,6 +635,21 @@ const ResponseStatus = memo(function ResponseStatus({
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [terminal]);
+  const assignments = message.context?.assignments;
+  if (assignments?.length && !message.approvals?.length) {
+    const active = assignments.filter(row => !row.completedAt).length;
+    const duration = formatElapsed(message.runStartedAt || message.createdAt, terminal ? message.runCompletedAt : undefined, now);
+    const label = terminal
+      ? message.status === 'succeeded' ? '已完成' : message.status === 'cancelled' ? '已停止' : '未完成'
+      : active ? `${active} 个子会话处理中` : '正在汇总子会话结果';
+    return (
+      <span className="ws-coordination-status" aria-live="polite">
+        {!terminal && <LoaderCircle className="ws-delegation-spinner" size={14} aria-hidden="true" />}
+        {label}
+        {duration && <small>· {terminal ? '总用时' : '已运行'} {duration}</small>}
+      </span>
+    );
+  }
   return (
     <span aria-live={terminal ? undefined : 'polite'}>
       {!terminal && message.approvals?.length
@@ -638,6 +658,17 @@ const ResponseStatus = memo(function ResponseStatus({
     </span>
   );
 });
+
+function CoordinationRows({rows, open}: {rows: NonNullable<ChatSessionRecord['assignments']>; open: (id: string) => void}) {
+  const active = rows.filter(row => !row.completedAt).length;
+  const [now,setNow] = useState(Date.now);
+  useEffect(() => {if (!active) return; const timer = window.setInterval(() => setNow(Date.now()),1000); return () => window.clearInterval(timer)},[active]);
+  return <section className="ws-coordination"><header><Split size={14}/>{rows.length} 个子会话 · {active ? `${active} 个处理中` : '全部结束'}</header>{rows.map(row => {
+    const Icon = !row.completedAt ? LoaderCircle : row.status === 'succeeded' ? CircleCheck : AlertCircle;
+    const label = ({queued:'等待执行',running:'执行中',succeeded:'已完成',cancelled:'已停止',failed:'未完成'} as Record<string,string>)[row.status] || row.status;
+    return <button type="button" key={row.id} disabled={row.status==='queued'} onClick={() => open(row.sessionId)}><Icon size={15} className={!row.completedAt?'ws-delegation-spinner':''}/><strong>{row.title}</strong><span>{!row.new && '· 复用已有会话 '}· {label} · {row.completedAt?'用时':'已运行'} {formatElapsed(row.startedAt,row.completedAt,now)}</span><ChevronRight size={12}/></button>
+  })}</section>;
+}
 
 const DelegationProgress = memo(function DelegationProgress({
   message,
@@ -760,6 +791,20 @@ function sessionDisplayTitle(
     : session.title;
 }
 
+function SidebarDisclosure({ className, label, expanded, onToggle }: {
+  className: string;
+  label: string;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <Button type="button" variant="ghost" size="icon" className={`ws-sidebar-disclosure ${className}`}
+      aria-label={label} aria-expanded={expanded} onClick={onToggle}>
+      <ChevronRight aria-hidden="true" />
+    </Button>
+  );
+}
+
 function SessionNavigationItem({
   session,
   active,
@@ -768,7 +813,13 @@ function SessionNavigationItem({
   onUpdate,
   onRename,
   shared = false,
+  expander,
+  activeChildren,
+  leading,
 }: {
+  expander?: ReactNode;
+  activeChildren?: number;
+  leading?: ReactNode;
   shared?: boolean;
   session: ChatSessionRecord;
   active: boolean;
@@ -781,15 +832,19 @@ function SessionNavigationItem({
   const { t } = useI18n();
   return (
     <SidebarMenuItem className="ws-session-nav-item">
+      {expander}
       <SidebarMenuButton
         isActive={active}
+        aria-current={active ? 'page' : undefined}
         onClick={() => {
           onOpen();
           if (isMobile) setOpenMobile(false);
         }}
         title={session.title}
       >
+        {leading}
         <span>{sessionDisplayTitle(session)}</span>
+        {!!activeChildren && <small title={`${activeChildren} 个子会话处理中`}>{activeChildren}</small>}
         {session.pinned && (
           <Pin className="ws-session-pin" aria-label={t('Pinned')} />
         )}
@@ -799,7 +854,7 @@ function SessionNavigationItem({
             aria-label="Collaborative conversation"
           />
         )}
-        {session.parentConversationId && (
+        {!leading && session.parentConversationId && (
           <span className="ws-session-delegation-marker" title={session.title}>
             <ArrowUpRight aria-label="Delegated conversation" />
           </span>
@@ -858,32 +913,63 @@ function SessionNavigationList({
   onUpdate: (session: ChatSessionRecord, update: { pinned?: boolean }) => void;
   onRename: (session: ChatSessionRecord) => void;
 }) {
-  const visibleSessions = expanded
-    ? sessions
-    : recentSessionSubset(sessions, activeSessionID);
-  const hiddenCount = sessions.length - visibleSessions.length;
-  const hasMore = sessions.length > recentSessionLimit;
+  const [openParent, setOpenParent] = useState<Record<string, boolean>>({});
+  const { children, roots } = useMemo(() => coordinationNavigation(sessions), [sessions]);
+  const current = sessions.find(session => session.id === activeSessionID);
+  const parent = current?.coordinationOwned ? current.parentConversationId : undefined;
+  const activeBranch = parent || (children.has(activeSessionID) ? activeSessionID : undefined);
+  useEffect(() => {
+    if (activeBranch) setOpenParent(prev => ({ ...prev, [activeBranch]: true }));
+  }, [activeBranch, activeSessionID]);
+  const visibleSessions = expanded ? roots : recentSessionSubset(roots, parent || activeSessionID);
+  const hiddenCount = roots.length - visibleSessions.length;
+  const hasMore = roots.length > recentSessionLimit;
   const label = expanded ? 'Show less' : `Show ${hiddenCount} more`;
 
+  const item = (session: ChatSessionRecord, leading?: ReactNode, expander?: ReactNode, activeChildren?: number) => (
+    <SessionNavigationItem
+      key={session.id}
+      session={session}
+      leading={leading}
+      expander={expander}
+      activeChildren={activeChildren}
+      shared={shares.some(share => share.owned && share.kind === 'session' && share.resourceId === session.id)}
+      active={activeSessionID === session.id}
+      onOpen={() => onOpen(session)}
+      onDelete={() => onDelete(session)}
+      onUpdate={update => onUpdate(session, update)}
+      onRename={() => onRename(session)}
+    />
+  );
   return (
     <SidebarMenuSub className="ws-session-list">
-      {visibleSessions.map((session) => (
-        <SessionNavigationItem
-          key={session.id}
-          session={session}
-          shared={shares.some(
-            (share) =>
-              share.owned &&
-              share.kind === 'session' &&
-              share.resourceId === session.id,
-          )}
-          active={activeSessionID === session.id}
-          onOpen={() => onOpen(session)}
-          onDelete={() => onDelete(session)}
-          onUpdate={(update) => onUpdate(session, update)}
-          onRename={() => onRename(session)}
-        />
-      ))}
+      {visibleSessions.map(session => {
+        const rows = children.get(session.id);
+        if (!rows) return item(session);
+        const open = !!openParent[session.id];
+        const states = new Map(session.assignments?.map(row => [row.sessionId, row]));
+        const active = rows.filter(child => {
+          const state = states.get(child.id);
+          return state && !state.completedAt;
+        }).length;
+        const expander = (
+          <SidebarDisclosure className="ws-coord-expander" label={`关联会话 (${rows.length})`} expanded={open}
+            onToggle={() => setOpenParent(prev => ({ ...prev, [session.id]: !prev[session.id] }))} />
+        );
+        return (
+          <Fragment key={session.id}>
+            {item(session, undefined, expander, active)}
+            {open && <li><ul className="ws-coord-nav" aria-label={sessionDisplayTitle(session)}>
+              {rows.map(child => {
+                const state = states.get(child.id);
+                const running = state && !state.completedAt;
+                const Icon = !state ? Split : running ? LoaderCircle : state.status === 'succeeded' ? CircleCheck : AlertCircle;
+                return item(child, <Icon aria-hidden="true" className={running ? 'ws-delegation-spinner' : undefined} />);
+              })}
+            </ul></li>}
+          </Fragment>
+        );
+      })}
       {hasMore && (
         <li>
           <button
@@ -1980,11 +2066,13 @@ export default function Fusion() {
     [chatImages, chatSession, chatSessions],
   );
 
+  const watchCoordination = !collaborationShare && messages.some(m=>m.role==='agent' && m.context?.coordinationWatch);
+  const navSignature = useRef('');
   useEffect(() => {
     if (
       !chatSession ||
       view !== 'chat' ||
-      (!collaborationShare &&
+      (!watchCoordination && !collaborationShare &&
         !resourceShares.some(
           (share) =>
             share.kind === 'session' &&
@@ -1994,18 +2082,31 @@ export default function Fusion() {
     )
       return;
     let cancelled = false;
+    let polling = false;
     const poll = async () => {
       if (
-        !shouldPollCollaborativeSession({
+        polling || !shouldPollCollaborativeSession({
           visible: document.visibilityState === 'visible',
           pendingSubmission: pendingChatSubmission.current,
           activeRun: Boolean(activeRun.current),
         })
       )
         return;
+      polling = true;
       try {
-        const data = await steer.session(chatSession);
-        if (cancelled || pendingChatSubmission.current) return;
+        let data = await steer.session(chatSession);
+        if (cancelled || pendingChatSubmission.current || activeRun.current) return;
+        // Phase and history are read separately. If the worker just handed off,
+        // fetch the report pair before retiring the decision watcher.
+        const tail = data.messages.at(-1);
+        if (watchCoordination && tail?.context?.assignments?.length && !tail.context.coordinationWatch) {
+          data = await steer.session(chatSession);
+          if (cancelled || pendingChatSubmission.current || activeRun.current) return;
+        }
+        if (watchCoordination && !collaborationShare) {
+          const signature=JSON.stringify(data.messages.flatMap(m=>m.role==='agent'?m.context?.assignments || []:[]));
+          if(signature!=='[]' && signature!==navSignature.current){const fresh=await steer.bootstrap(); if(cancelled || pendingChatSubmission.current || activeRun.current)return;setChatSessions(fresh.sessions);navSignature.current=signature}
+        }
         if (data.sharingPermission)
           setCollaborationShare((current) =>
             current && current.permission !== data.sharingPermission
@@ -2058,11 +2159,13 @@ export default function Fusion() {
             current ? { ...current, permission: 'view' } : current,
           );
         }
+      } finally {
+        polling = false;
       }
     };
     const timer = window.setInterval(
       () => void poll(),
-      collaborationIdlePollInterval,
+      watchCoordination ? 2000 : collaborationIdlePollInterval,
     );
     const refreshVisible = () => {
       if (document.visibilityState === 'visible') void poll();
@@ -2075,7 +2178,7 @@ export default function Fusion() {
       window.removeEventListener('focus', refreshVisible);
       document.removeEventListener('visibilitychange', refreshVisible);
     };
-  }, [collaborationShare, chatSession, view, resourceShares]);
+  }, [collaborationShare, chatSession, view, resourceShares, watchCoordination]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -2633,6 +2736,9 @@ export default function Fusion() {
     setSessionUpdateError('');
   };
 
+  const deletionChildren = deletingSession ? chatSessions.filter(session =>
+    session.coordinationOwned && session.parentConversationId === deletingSession.id,
+  ).map(session => session.id) : [];
   const deleteSelectedSession = async () => {
     if (!deletingSession || deletingConversation) return;
     if (deletingSession.id === chatSession && chatWorking) {
@@ -2642,11 +2748,12 @@ export default function Fusion() {
     }
     setDeletingConversation(true);
     try {
-      const deleted = await steer.deleteSession(deletingSession.id);
+      const deleted = await steer.deleteSession(deletingSession.id, deletionChildren);
+      const removed = new Set([deleted.id, ...deletionChildren]);
       setChatSessions((current) =>
-        current.filter((session) => session.id !== deleted.id),
+        current.filter((session) => !removed.has(session.id)),
       );
-      if (chatSession === deleted.id) {
+      if (removed.has(chatSession)) {
         startNewChat(deleted.projectId || 'none');
       }
       setDeletingSession(null);
@@ -3349,16 +3456,12 @@ export default function Fusion() {
                         className="ws-project-nav-item"
                       >
                         {!!projectSessions.length && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
+                          <SidebarDisclosure
                             className="ws-project-session-toggle"
-                            aria-label={`${sessionsExpanded ? 'Collapse' : 'Expand'} conversations for ${project.name}`}
-                            aria-expanded={sessionsExpanded}
-                            onClick={() => toggleSessionGroup(project.id)}
-                          >
-                            <ChevronRight aria-hidden="true" />
-                          </Button>
+                            label={`${sessionsExpanded ? 'Collapse' : 'Expand'} conversations for ${project.name}`}
+                            expanded={sessionsExpanded}
+                            onToggle={() => toggleSessionGroup(project.id)}
+                          />
                         )}
                         <SidebarMenuButton
                           className={
@@ -3471,18 +3574,14 @@ export default function Fusion() {
                   })}
                 {!!unassignedSessions.length && (
                   <SidebarMenuItem className="ws-unassigned-project">
-                    <Button
-                      variant="ghost"
-                      size="icon"
+                    <SidebarDisclosure
                       className="ws-project-session-toggle"
-                      aria-label={`${expandedSessionGroups.has(noProjectSessionGroup) ? 'Collapse' : 'Expand'} conversations without a project`}
-                      aria-expanded={expandedSessionGroups.has(
+                      label={`${expandedSessionGroups.has(noProjectSessionGroup) ? 'Collapse' : 'Expand'} conversations without a project`}
+                      expanded={expandedSessionGroups.has(
                         noProjectSessionGroup,
                       )}
-                      onClick={() => toggleSessionGroup(noProjectSessionGroup)}
-                    >
-                      <ChevronRight aria-hidden="true" />
-                    </Button>
+                      onToggle={() => toggleSessionGroup(noProjectSessionGroup)}
+                    />
                     <div className="ws-unassigned-project-label">
                       <Folder aria-hidden="true" />
                       <span>{t('No project')}</span>
@@ -4350,7 +4449,9 @@ export default function Fusion() {
             <AlertDialogDescription>
               {deletingSession?.id === chatSession && chatWorking
                 ? 'Stop the current run before deleting this conversation.'
-                : 'This permanently removes its messages, attachments, and generated artifacts from Steer.'}
+                : deletionChildren.length || deletingSession?.assignments?.length
+                  ? `将永久删除此会话${deletionChildren.length ? `及其创建的 ${deletionChildren.length} 个子会话` : ''}的消息、附件和生成物。复用的已有会话及其记录会保留。`
+                  : 'This permanently removes its messages, attachments, and generated artifacts from Steer.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -4733,7 +4834,8 @@ function ChatView({
   const [historicalRuns, setHistoricalRuns] = useState<
     Record<
       string,
-      | Pick<ChatMessage, 'activityLog' | 'changes' | 'runStartedAt' | 'runCompletedAt'>
+      | (Pick<ChatMessage, 'activityLog' | 'changes' | 'runStartedAt' | 'runCompletedAt'> &
+          Partial<Pick<ChatMessage, 'text'>>)
       | 'loading'
       | 'failed'
     >
@@ -4755,6 +4857,9 @@ function ChatView({
       .run(runId)
       .then((result) => {
         const details = {
+          ...(result.run.status === 'succeeded' && result.content.trim()
+            ? { text: result.content }
+            : {}),
           activityLog: runActivityLog(
             result.events,
             result.run.status === 'succeeded',
@@ -4772,13 +4877,13 @@ function ChatView({
   }, []);
   const messages = useMemo(
     () =>
-      sessionMessages.map((message) => {
+      coordinationReplies(sessionMessages.map((message) => {
         const details = message.runId && historicalRuns[message.runId];
         return typeof details === 'object' && !message.activityLog
           ? { ...message, ...details }
           : message;
-      }),
-    [sessionMessages, historicalRuns],
+      }), publicShareAllowed),
+    [sessionMessages, historicalRuns, publicShareAllowed],
   );
   const focusedIndex = messageFocus
     ? messages.findIndex((message) => message.id === messageFocus.id)
@@ -5373,8 +5478,10 @@ function ChatView({
                   <div ref={historyBoundary} aria-hidden="true" />
                 )}
                 {messages.slice(historyStart).map((message, windowIndex) => {
+                  const rows = message.context?.assignments;
+                  const childrenActive = rows?.some(a=>!a.completedAt);
                   const index = windowIndex + historyStart;
-                  const messageKey = message.id || `${message.role}-${index}`;
+                  const messageKey = message.turnKey || message.id || `${message.role}-${index}`;
                   const previousPrompt = previousPrompts[index];
                   const terminal = isTerminalStatus(message.status);
                   const messageTime = message.runCompletedAt || message.createdAt;
@@ -5392,9 +5499,9 @@ function ChatView({
                     autoApprove &&
                     awaitingApproval &&
                     message.approvals!.every((approval) => approval.allowOnce);
-                  const processCollapsible = terminal || finalOutputStarted;
+                  const processCollapsible = terminal || finalOutputStarted || Boolean(rows?.length);
                   const activityExpanded =
-                    expandedActivity[messageKey] ?? !processCollapsible;
+                    expandedActivity[messageKey] ?? (childrenActive || !processCollapsible);
                   const historyStatus = message.runId
                     ? historicalRuns[message.runId]
                     : undefined;
@@ -5532,11 +5639,12 @@ function ChatView({
                                     items={visibleProcessItems}
                                     live={!processCollapsible}
                                   />
-                                ) : (
+                                ) : rows?.length ? null : (
                                   <output className="ws-chat-current-status">
                                     {t('No execution details were reported.')}
                                   </output>
                                 ))}
+                            {rows?.length && activityExpanded ? <CoordinationRows rows={rows} open={onDelegationSession}/> : null}
                             {!awaitingApproval &&
                               !processCollapsible &&
                               !hasActiveTool && (
@@ -10364,9 +10472,18 @@ function runActivityLog(
       typeof event.data?.text === 'string' &&
       event.data.text.trim(),
   );
-  const finalMessageSequence = excludeFinalMessage
-    ? completedMessages.at(-1)?.sequence
-    : undefined;
+  const finalMessageSequences = new Set<number>();
+  if (excludeFinalMessage) {
+    if (events?.some((event) => event.type === 'runtime.claude.result')) {
+      for (const event of completedMessages) {
+        if (event.data?.phase === 'final_answer')
+          finalMessageSequences.add(event.sequence);
+      }
+    }
+    const lastCompleted = completedMessages.at(-1);
+    if (!finalMessageSequences.size && lastCompleted)
+      finalMessageSequences.add(lastCompleted.sequence);
+  }
   const reasoningUpdates = runtimeReasoningUpdates(events);
   const reasoningByEndSequence = new Map(
     reasoningUpdates.map((update) => [update.endSequence, update]),
@@ -10496,7 +10613,7 @@ function runActivityLog(
         );
     } else if (
       eventType === 'assistant.message.completed' &&
-      event.sequence !== finalMessageSequence
+      !finalMessageSequences.has(event.sequence)
     ) {
       add(id, 'Agent update', data.text, 'update');
     } else if (streamedMessageByEndSequence.has(event.sequence)) {

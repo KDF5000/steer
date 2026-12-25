@@ -55,6 +55,7 @@ func main() {
 	defer stopCodebaseWorkers()
 	stopVerificationWorkers := apiServer.StartVerificationWorkers(ctx)
 	defer stopVerificationWorkers()
+	go apiServer.RunCoordinationWorker(ctx)
 	handler := apiServer.Handler()
 	server := &http.Server{Addr: env("STEER_ADDR", ":8080"), Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {

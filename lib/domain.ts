@@ -47,7 +47,12 @@ export type ChatActivity = {
   children?: ChatActivity[];
 };
 
+export type CoordinationAssignment = { id: string; sessionId: string; new: boolean; title: string; status: string; startedAt: string; completedAt?: string };
+
 export type MessageContext = {
+  coordinationWatch?: boolean;
+  coordinationReport?: boolean;
+  assignments?: CoordinationAssignment[];
   reasoningEffort?: string | null;
   model?: string;
   modelOverride?: string | null;

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -72,29 +73,31 @@ type Project struct {
 }
 
 type Session struct {
-	AutoApprove          bool      `json:"autoApprove"`
-	ReasoningEffort      *string   `json:"reasoningEffort"`
-	ModelOverride        *string   `json:"modelOverride"`
-	LastMessageAt        time.Time `json:"lastMessageAt"`
-	Pinned               bool      `json:"pinned"`
-	Archived             bool      `json:"archived"`
-	SharedAgentAccess    *string   `json:"sharedAgentAccess,omitempty"`
-	SharedAgentGrantID   *string   `json:"sharedAgentGrantId,omitempty"`
-	ParentConversationID *string   `json:"parentConversationId,omitempty"`
-	ID                   string    `json:"id"`
-	WorkspaceID          string    `json:"workspaceId"`
-	Title                string    `json:"title"`
-	AgentID              string    `json:"agentId"`
-	ProjectID            *string   `json:"projectId"`
-	ExecutionRuntimeID   *string   `json:"executionRuntimeId"`
-	WorkspaceKey         *string   `json:"workspaceKey"`
-	WorkspaceKind        *string   `json:"workspaceKind"`
-	WorkspaceSource      *string   `json:"workspaceSource"`
-	WorkspaceRef         *string   `json:"workspaceRef"`
-	WorkspaceSubdir      *string   `json:"workspaceSubdir"`
-	ExecutionMode        *string   `json:"executionMode"`
-	CreatedAt            time.Time `json:"createdAt"`
-	UpdatedAt            time.Time `json:"updatedAt"`
+	CoordinationOwned    bool         `json:"coordinationOwned,omitempty"`
+	Assignments          []Assignment `json:"assignments,omitempty"`
+	AutoApprove          bool         `json:"autoApprove"`
+	ReasoningEffort      *string      `json:"reasoningEffort"`
+	ModelOverride        *string      `json:"modelOverride"`
+	LastMessageAt        time.Time    `json:"lastMessageAt"`
+	Pinned               bool         `json:"pinned"`
+	Archived             bool         `json:"archived"`
+	SharedAgentAccess    *string      `json:"sharedAgentAccess,omitempty"`
+	SharedAgentGrantID   *string      `json:"sharedAgentGrantId,omitempty"`
+	ParentConversationID *string      `json:"parentConversationId,omitempty"`
+	ID                   string       `json:"id"`
+	WorkspaceID          string       `json:"workspaceId"`
+	Title                string       `json:"title"`
+	AgentID              string       `json:"agentId"`
+	ProjectID            *string      `json:"projectId"`
+	ExecutionRuntimeID   *string      `json:"executionRuntimeId"`
+	WorkspaceKey         *string      `json:"workspaceKey"`
+	WorkspaceKind        *string      `json:"workspaceKind"`
+	WorkspaceSource      *string      `json:"workspaceSource"`
+	WorkspaceRef         *string      `json:"workspaceRef"`
+	WorkspaceSubdir      *string      `json:"workspaceSubdir"`
+	ExecutionMode        *string      `json:"executionMode"`
+	CreatedAt            time.Time    `json:"createdAt"`
+	UpdatedAt            time.Time    `json:"updatedAt"`
 }
 
 func scanProject(row pgx.Row) (Project, error) {
@@ -161,6 +164,9 @@ func (s *Store) DeleteProject(ctx context.Context, wid, id string) (Project, err
 
 // MessageContext snapshots authorship and the selected quotation for a turn.
 type MessageContext struct {
+	CoordinationWatch    bool              `json:"coordinationWatch,omitempty"`
+	CoordinationReport   bool              `json:"coordinationReport,omitempty"`
+	Assignments          []Assignment      `json:"assignments,omitempty"`
 	ReasoningEffort      *string           `json:"reasoningEffort,omitempty"`
 	Model                string            `json:"model,omitempty"`
 	ModelOverride        *string           `json:"modelOverride,omitempty"`
@@ -238,26 +244,29 @@ type RunLink struct {
 }
 
 type Task struct {
-	ParentConversationID *string         `json:"parentConversationId,omitempty"`
-	DelegationSession    *Session        `json:"-"`
-	MessageContext       *MessageContext `json:"-"`
-	ID                   string          `json:"id"`
-	WorkspaceID          string          `json:"-"`
-	ConversationID       string          `json:"conversationId"`
-	RelayRunID           string          `json:"runId"`
-	AgentID              string          `json:"agentId"`
-	UserMessageID        string          `json:"userMessageId"`
-	AssistantMessageID   string          `json:"assistantMessageId"`
-	Source               string          `json:"source"`
-	IdempotencyKey       *string         `json:"-"`
-	Status               string          `json:"status"`
-	Result               *string         `json:"result"`
-	Error                *string         `json:"error"`
-	Metadata             json.RawMessage `json:"metadata"`
-	CreatedAt            time.Time       `json:"createdAt"`
-	UpdatedAt            time.Time       `json:"updatedAt"`
-	StartedAt            *time.Time      `json:"startedAt"`
-	CompletedAt          *time.Time      `json:"completedAt"`
+	Coordination         *CoordinationTurn `json:"-"`
+	CreatedForParent     string            `json:"-"`
+	ChildTitle           string            `json:"-"`
+	ParentConversationID *string           `json:"parentConversationId,omitempty"`
+	DelegationSession    *Session          `json:"-"`
+	MessageContext       *MessageContext   `json:"-"`
+	ID                   string            `json:"id"`
+	WorkspaceID          string            `json:"-"`
+	ConversationID       string            `json:"conversationId"`
+	RelayRunID           string            `json:"runId"`
+	AgentID              string            `json:"agentId"`
+	UserMessageID        string            `json:"userMessageId"`
+	AssistantMessageID   string            `json:"assistantMessageId"`
+	Source               string            `json:"source"`
+	IdempotencyKey       *string           `json:"-"`
+	Status               string            `json:"status"`
+	Result               *string           `json:"result"`
+	Error                *string           `json:"error"`
+	Metadata             json.RawMessage   `json:"metadata"`
+	CreatedAt            time.Time         `json:"createdAt"`
+	UpdatedAt            time.Time         `json:"updatedAt"`
+	StartedAt            *time.Time        `json:"startedAt"`
+	CompletedAt          *time.Time        `json:"completedAt"`
 }
 
 var ErrConversationBusy = errors.New("conversation already has an active task")
@@ -456,38 +465,88 @@ func (s *Store) Session(ctx context.Context, wid, id string) (Session, error) {
 	return x, err
 }
 
-func (s *Store) DeleteSession(ctx context.Context, wid, id string) (Session, error) {
+// PendingDeletionRun can have a stale local status when the last viewer left.
+type PendingDeletionRun struct{ RunID string }
+
+func (e *PendingDeletionRun) Error() string { return ErrConversationBusy.Error() }
+func (e *PendingDeletionRun) Unwrap() error { return ErrConversationBusy }
+
+var ErrDeletionScopeChanged = errors.New("conversation deletion scope changed")
+
+func (s *Store) DeleteSession(ctx context.Context, wid, id string, confirmedChildren ...string) (Session, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Session{}, err
 	}
 	defer tx.Rollback(ctx)
-
-	if _, err = tx.Exec(ctx, `DELETE FROM artifacts WHERE workspace_id=$1 AND relay_run_id IN (SELECT relay_run_id FROM run_links WHERE workspace_id=$1 AND session_id=$2)`, wid, id); err != nil {
+	// The dispatch worker holds the same parent lock while creating a child;
+	// direct submissions hold the target session lock through task persistence.
+	lock := func(id string) error {
+		var ok bool
+		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, wid+":"+id).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return ErrConversationBusy
+		}
+		return nil
+	}
+	if err := lock(id); err != nil {
 		return Session{}, err
 	}
-	if _, err = tx.Exec(ctx, `DELETE FROM tasks WHERE workspace_id=$1 AND conversation_id=$2`, wid, id); err != nil {
-		return Session{}, err
-	}
-	if _, err = tx.Exec(ctx, `DELETE FROM message_attachments WHERE workspace_id=$1 AND session_id=$2`, wid, id); err != nil {
-		return Session{}, err
-	}
-	if _, err = tx.Exec(ctx, `DELETE FROM messages WHERE workspace_id=$1 AND session_id=$2`, wid, id); err != nil {
-		return Session{}, err
-	}
-	if _, err = tx.Exec(ctx, `DELETE FROM run_links WHERE workspace_id=$1 AND session_id=$2`, wid, id); err != nil {
-		return Session{}, err
-	}
-
 	var deleted Session
-	err = scanSessionFields(tx.QueryRow(ctx, `DELETE FROM chat_sessions WHERE workspace_id=$1 AND id=$2 RETURNING `+sessionColumns, wid, id), &deleted)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Session{}, ErrNotFound
+	if err := scanSessionFields(tx.QueryRow(ctx, `SELECT `+sessionColumns+` FROM chat_sessions WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, wid, id), &deleted); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Session{}, ErrNotFound
+		}
+		return Session{}, err
 	}
+	rows, err := tx.Query(ctx, `SELECT id FROM chat_sessions WHERE workspace_id=$1 AND parent_conversation_id=$2 AND `+coordinationOwned+` ORDER BY id`, wid, id)
 	if err != nil {
 		return Session{}, err
 	}
-	if err = tx.Commit(ctx); err != nil {
+	children, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return Session{}, err
+	}
+	sort.Strings(confirmedChildren)
+	if !slices.Equal(confirmedChildren, children) {
+		return Session{}, ErrDeletionScopeChanged
+	}
+	for _, child := range children {
+		if err := lock(child); err != nil {
+			return Session{}, err
+		}
+	}
+	ids := append(children, id)
+	var runID string
+	err = tx.QueryRow(ctx, `SELECT relay_run_id FROM tasks WHERE workspace_id=$1 AND conversation_id=ANY($2) AND status NOT IN ('succeeded','failed','cancelled') LIMIT 1`, wid, ids).Scan(&runID)
+	if err == nil {
+		return Session{}, &PendingDeletionRun{RunID: runID}
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Session{}, err
+	}
+	var busy bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM coordination_turns c JOIN tasks t ON t.id=c.task_id WHERE t.workspace_id=$1 AND c.phase IN ('decision','children') AND (t.conversation_id=ANY($2) OR EXISTS(SELECT 1 FROM coordination_assignments a WHERE a.turn_id=c.task_id AND a.session_id=ANY($2) AND a.completed_at IS NULL)))`, wid, ids).Scan(&busy); err != nil {
+		return Session{}, err
+	}
+	if busy {
+		return Session{}, ErrConversationBusy
+	}
+	for _, stmt := range []string{
+		`DELETE FROM artifacts WHERE workspace_id=$1 AND relay_run_id IN (SELECT relay_run_id FROM run_links WHERE workspace_id=$1 AND session_id=ANY($2))`,
+		`DELETE FROM tasks WHERE workspace_id=$1 AND conversation_id=ANY($2)`,
+		`DELETE FROM message_attachments WHERE workspace_id=$1 AND session_id=ANY($2)`,
+		`DELETE FROM messages WHERE workspace_id=$1 AND session_id=ANY($2)`,
+		`DELETE FROM run_links WHERE workspace_id=$1 AND session_id=ANY($2)`,
+		`DELETE FROM chat_sessions WHERE workspace_id=$1 AND id=ANY($2)`,
+	} {
+		if _, err := tx.Exec(ctx, stmt, wid, ids); err != nil {
+			return Session{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return Session{}, err
 	}
 	return deleted, nil
@@ -587,14 +646,21 @@ func (s *Store) SharedConversationByToken(ctx context.Context, hash string) (Sha
 	return share, err
 }
 
-const sessionColumns = `auto_approve,reasoning_effort,model_override,id,workspace_id,title,agent_id,project_id,execution_runtime_id,workspace_key,workspace_kind,workspace_source,workspace_ref,workspace_subdir,execution_mode,parent_conversation_id,shared_agent_grant_id,created_at,updated_at,pinned,archived,CASE WHEN shared_agent_grant_id IS NULL THEN NULL ELSE COALESCE((SELECT status FROM resource_shares WHERE id=chat_sessions.shared_agent_grant_id),'unavailable') END,COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.workspace_id=chat_sessions.workspace_id AND m.session_id=chat_sessions.id),created_at) AS last_message_at`
+// Manual delegation also uses parent_conversation_id. Only a matching creation
+// assignment grants ownership; reuse and historical orphans never do.
+const coordinationOwned = `(parent_conversation_id IS NOT NULL AND EXISTS (
+ SELECT 1 FROM coordination_assignments a JOIN tasks t ON t.id=a.turn_id
+ WHERE a.session_id=chat_sessions.id AND a.is_new AND t.workspace_id=chat_sessions.workspace_id
+ AND t.conversation_id=chat_sessions.parent_conversation_id))`
+
+const sessionColumns = coordinationOwned + `,auto_approve,reasoning_effort,model_override,id,workspace_id,title,agent_id,project_id,execution_runtime_id,workspace_key,workspace_kind,workspace_source,workspace_ref,workspace_subdir,execution_mode,parent_conversation_id,shared_agent_grant_id,created_at,updated_at,pinned,archived,CASE WHEN shared_agent_grant_id IS NULL THEN NULL ELSE COALESCE((SELECT status FROM resource_shares WHERE id=chat_sessions.shared_agent_grant_id),'unavailable') END,COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.workspace_id=chat_sessions.workspace_id AND m.session_id=chat_sessions.id),created_at) AS last_message_at`
 
 type rowScanner interface {
 	Scan(...any) error
 }
 
 func scanSessionFields(row rowScanner, x *Session) error {
-	return row.Scan(&x.AutoApprove, &x.ReasoningEffort, &x.ModelOverride, &x.ID, &x.WorkspaceID, &x.Title, &x.AgentID, &x.ProjectID, &x.ExecutionRuntimeID, &x.WorkspaceKey, &x.WorkspaceKind, &x.WorkspaceSource, &x.WorkspaceRef, &x.WorkspaceSubdir, &x.ExecutionMode, &x.ParentConversationID, &x.SharedAgentGrantID, &x.CreatedAt, &x.UpdatedAt, &x.Pinned, &x.Archived, &x.SharedAgentAccess, &x.LastMessageAt)
+	return row.Scan(&x.CoordinationOwned, &x.AutoApprove, &x.ReasoningEffort, &x.ModelOverride, &x.ID, &x.WorkspaceID, &x.Title, &x.AgentID, &x.ProjectID, &x.ExecutionRuntimeID, &x.WorkspaceKey, &x.WorkspaceKind, &x.WorkspaceSource, &x.WorkspaceRef, &x.WorkspaceSubdir, &x.ExecutionMode, &x.ParentConversationID, &x.SharedAgentGrantID, &x.CreatedAt, &x.UpdatedAt, &x.Pinned, &x.Archived, &x.SharedAgentAccess, &x.LastMessageAt)
 }
 
 func (s *Store) EnsureSession(ctx context.Context, wid, sessionID, title, agentID string, projectID, executionRuntimeID, workspaceKey *string, project *Project) (Session, error) {
@@ -745,6 +811,15 @@ func (s *Store) saveChatRun(ctx context.Context, wid, sessionID, agentID, prompt
 		if err != nil {
 			return Message{}, Message{}, err
 		}
+		if err := saveCoordinationTurn(ctx, tx, task); err != nil {
+			return Message{}, Message{}, err
+		}
+		if task.CreatedForParent != "" {
+			if _, err = tx.Exec(ctx, `UPDATE chat_sessions SET parent_conversation_id=$3,title=$4 WHERE id=$1 AND workspace_id=$2`, sessionID, wid, task.CreatedForParent, task.ChildTitle); err != nil {
+				return Message{}, Message{}, err
+			}
+		}
+
 	}
 	sessionAgentID := agentID
 	if assistant.Context != nil && assistant.Context.Delegated && (task == nil || task.ParentConversationID == nil) {

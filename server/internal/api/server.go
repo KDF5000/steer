@@ -278,6 +278,29 @@ func (s *Server) chatSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if r.Context().Value(collaborationKey{}) == nil && session.ProjectID != nil {
+		if err := s.store.CoordinationMessages(r.Context(), wid, session.ID, messages); err != nil {
+			writeError(w, err)
+			return
+		}
+		// The client replaces its navigation summary with this session detail.
+		// Preserve the latest assignment per linked conversation on that path.
+		positions := map[string]int{}
+		for _, m := range messages {
+			if m.Role != "agent" || m.Context == nil {
+				continue
+			}
+			for _, a := range m.Context.Assignments {
+				if i, ok := positions[a.SessionID]; ok {
+					session.Assignments[i] = a
+				} else {
+					positions[a.SessionID] = len(session.Assignments)
+					session.Assignments = append(session.Assignments, a)
+				}
+			}
+		}
+
+	}
 	response := map[string]any{"session": session, "messages": messages}
 	if grant, shared := r.Context().Value(collaborationKey{}).(store.ResourceShare); shared {
 		response["sharingPermission"] = grant.Permission
@@ -296,7 +319,32 @@ func (s *Server) chatSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteChatSession(w http.ResponseWriter, r *http.Request) {
-	deleted, err := s.store.DeleteSession(r.Context(), s.workspace(r), r.PathValue("id"))
+	ctx, wid, id := r.Context(), s.workspace(r), r.PathValue("id")
+	children := r.URL.Query()["child"]
+	deleted, err := s.store.DeleteSession(ctx, wid, id, children...)
+	// Refresh stale task projections outside the deletion transaction. Recheck
+	// ownership and acquire all submission locks again before removing anything.
+	checked := map[string]bool{}
+	for {
+		var pending *store.PendingDeletionRun
+		if !errors.As(err, &pending) || checked[pending.RunID] {
+			break
+		}
+		checked[pending.RunID] = true
+		projection, syncErr := s.syncRelayRun(ctx, wid, pending.RunID)
+		if syncErr != nil || !terminal(projection.Run.Status) {
+			break
+		}
+		deleted, err = s.store.DeleteSession(ctx, wid, id, children...)
+	}
+	if errors.Is(err, store.ErrDeletionScopeChanged) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "子会话范围已变化，请刷新列表并重新确认删除。"})
+		return
+	}
+	if errors.Is(err, store.ErrConversationBusy) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "会话或关联的委派仍在运行，请等待完成或停止执行后再删除。"})
+		return
+	}
 	if err != nil {
 		writeError(w, err)
 		return
@@ -388,6 +436,10 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 	sessions, err := s.store.Sessions(ctx, wid)
 	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := s.store.CoordinationNavigation(ctx, wid, sessions); err != nil {
 		writeError(w, err)
 		return
 	}
@@ -719,6 +771,8 @@ func (s *Server) artifactContent(w http.ResponseWriter, r *http.Request) {
 }
 
 type chatRequest struct {
+	coordination        *store.CoordinationTurn
+	assignment          *store.Assignment
 	ReasoningEffort     *string `json:"reasoningEffort"`
 	Model               *string `json:"model"`
 	TargetAgentID       string  `json:"targetAgentId"`
@@ -1222,7 +1276,7 @@ func truncateConversationExcerpt(value string, limit int) string {
 func isDeliverableArtifact(artifact relay.Artifact) bool {
 	typ := strings.ToLower(strings.TrimSpace(artifact.Type))
 	name := strings.ToLower(strings.TrimSpace(artifact.Name))
-	return !strings.Contains(typ, "instruction") &&
+	return !(strings.HasPrefix(name, "steer-delegate-") && strings.HasSuffix(name, ".json")) && !strings.Contains(typ, "instruction") &&
 		!strings.Contains(typ, "final_message") &&
 		!strings.Contains(name, "-last-message.")
 }
