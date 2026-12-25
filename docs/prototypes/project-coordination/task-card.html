@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MR !318 合入检查 · Steer</title>
+<script>function legacyLink(){if (/^#[ABC]$/.test(location.hash)) location.replace('comparison.html'+location.hash)}legacyLink();addEventListener('hashchange',legacyLink)</script>
+<link rel="stylesheet" href="chat.css?v=2"></head><body><div class="shell"><aside><div class="brand"><b class="mark">S</b><div><strong>Steer</strong><small>研发工作区</small></div></div><div class="nav" data-icon="search">搜索</div><div class="nav" data-icon="new">新会话</div><div class="label">项目</div><div class="nav" data-icon="folder">Steer</div><div class="nav current" data-icon="chat">MR !318 合入检查</div></aside><main class="chat"><header class="bar" data-icon="folder"><span>Steer</span><span class="slash">/</span> MR !318 合入检查</header><div class="scroll"><div class="stream" role="log" aria-live="polite"></div></div><footer class="foot"><form class="compose"><textarea aria-label="消息" rows="2" placeholder="继续对话…"></textarea><div class="tools"><span class="composer-tag" data-icon="chat">Steer</span><button class="send" type="submit" aria-label="发送" disabled data-icon="up"></button></div></form><p class="hint">交互原型 · 示例数据，不执行真实操作</p></footer></main></div>
+<script>
+const stream=document.querySelector('.stream'), box=document.querySelector('textarea'), send=document.querySelector('.send');
+const threads=new Map([['review',{source:'已有审阅会话',state:'ready',result:'上一版的空输入问题已在 abc123 修复。'}]]);let result=null;
+function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n}
+function bottom(){document.querySelector('.scroll').scrollTop=stream.scrollHeight}
+function user(text){stream.append(el('div','user',text));bottom()}
+function reply(text){const msg=el('article','reply'),by=el('div','by');const av=el('i','');av.append(icon('logo'));by.append(av,el('span','','Steer'));msg.append(by,el('div','body',text));stream.append(msg);bottom();return msg}
+const paths={search:'M15 15l5 5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0',new:'M13 5H5v14h14v-8 M10 14l1-4 8-8 3 3-8 8z',folder:'M3 7V5h6l2 2h10v12H3z',chat:'M4 4h16v12H9l-5 4z',up:'M12 19V5m-6 6 6-6 6 6',split:'M6 4v12a3 3 0 0 0 3 3h3 M6 8h8a3 3 0 0 1 3 3v2 M14 11l3 3 3-3',chev:'m9 5 7 7-7 7',busy:'M12 4a8 8 0 1 1-8 8',done:'m5 12 4 4L19 6',logo:'M5 7h14l-3 4H8l-3 4h14'};
+function icon(name,cls=''){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');for(const [k,v] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.8','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',class:cls}))svg.setAttribute(k,v);const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',paths[name]);svg.append(path);return svg}
+for(const n of document.querySelectorAll('[data-icon]'))n.prepend(icon(n.dataset.icon));document.querySelector('.mark').replaceChildren(icon('logo'));
+let target=null;const drafts=new Map();
+function address(next){drafts.set(target,box.value);target=next;box.value=drafts.get(next)||'';send.disabled=!box.value.trim();document.querySelector('.target')?.remove();box.placeholder='继续对话…';if(next){const chip=el('div','target','追问：'+next.name),cancel=el('button','','×');cancel.type='button';cancel.setAttribute('aria-label','返回主会话');cancel.onclick=()=>address(null);chip.append(cancel);box.before(chip);box.placeholder='仅发送到这条任务…'}box.focus()}
+function taskList(msg,title,total){
+  const run=el('details','run'),head=el('summary','run-head'),count=el('span','status'),tree=el('div','tree'),glyph=el('span','glyph'),copy=el('div','head-copy');
+  glyph.append(icon('split'));copy.append(el('strong','',title),el('small','context',total===1?'回归验证 · abc123':'并行检查 · abc123'));let finished=0;
+  function update(){count.textContent=finished===total?'已完成':`${finished} / ${total} 完成`;run.classList.toggle('complete',finished===total)}
+  update();run.open=true;head.append(glyph,copy,count,icon('chev','chev'));run.append(head,tree);msg.querySelector('.body').before(run);
+  return (name,source)=>{
+    const row=el('details','branch'),summary=el('summary','thread-head'),node=el('span','node'),copy=el('span','copy'),activity=el('small','activity'),peek=el('div','peek'),trail=el('ul','trail'),direct=el('button','direct','追问这项任务 →');
+    const thread={name,peek,activity,run,row,direct};direct.onclick=()=>address(thread);node.append(icon('busy'));copy.append(el('b','',name),activity);summary.append(node,copy,icon('chev','chev'));peek.append(el('div','origin',source),trail,direct);row.append(summary,peek);tree.append(row);
+    return (text,done=false)=>{activity.textContent=text;trail.append(el('li','',text));if(done){row.classList.add('ready');node.replaceChildren(icon('done'));finished++;update()}};
+  };
+}
+function check(retest=false){
+  if(result){reply(result);return}
+  if(threads.has('test')){reply(threads.get('test').activity+'。结果出来后我会在这里告诉你。');return}
+  const msg=reply(''),add=taskList(msg,retest?'重跑回归':'检查合入条件',retest?1:2);
+  if(!retest){const review=add('复查上轮审阅意见','沿用会话 · !318 代码审阅');review('对照 abc123 的改动，复查空输入分支');setTimeout(()=>review('空输入问题已修复',true),3500)}
+  const test=add('运行回归测试','回归验证会话 · 独立工作区'),run={source:'本次回归会话',state:'running'};
+  threads.set('test',run);
+  const step=text=>{run.activity=text;test(text)};
+  step('准备测试环境 · 检出 abc123');
+  setTimeout(()=>step('正在验证请求边界 · 8 / 24 项通过'),2600);
+  setTimeout(()=>step('正在验证异常恢复 · 19 / 24 项通过'),5600);
+  setTimeout(()=>{run.state='ready';run.result='24 项回归全部通过，验证提交为 abc123。';test('24 / 24 项通过，没有失败用例',true);result='建议合入 abc123。上轮审阅发现的空输入问题已修复，24 项回归全部通过。';const body=msg.querySelector('.body');body.append(el('strong','','建议合入'),document.createTextNode('上轮的空输入问题已修复，全部 24 项回归通过。验证提交：'),el('code','','abc123'));const quick=el('div','quick'),again=el('button','','再跑一次回归');again.onclick=()=>{quick.remove();ask('再跑一次回归')};quick.append(again);body.after(quick)},9000);
+}
+function ask(text){user(text);if(/发布|部署|推到/.test(text)){const msg=reply('目标是预发布还是生产环境？两个环境的审批要求不同。'),choices=el('div','ask');for(const env of ['预发布','生产环境']){const b=el('button','',env);b.onclick=()=>{choices.remove();user(env);reply('目标已明确为'+env+'。实际操作需要单独授权；此原型不会发起部署。')};choices.append(b)}msg.append(choices)}else if(/重跑|再跑/.test(text)){if(threads.get('test')?.state==='running')check();else{threads.delete('test');result=null;check(true)}}else if(/测|回归|验证/.test(text)){const t=threads.get('test');reply(t?.state==='ready'?t.result:'回归还在运行，暂时没有最终结果。')}else if(/修复|问题|审阅/.test(text)){reply(threads.get('review').result)}else if(/合入|能合|进度/.test(text)){check()}else if(/版本|提交/.test(text)){reply('这次检查针对 MR !318 的提交 abc123。')}else{reply('这个演示只模拟 MR !318 的检查。你可以问「修复了什么问题」「验证的是哪个提交」，或让我「再跑一次回归」。')}bottom()}
+box.oninput=()=>send.disabled=!box.value.trim();document.querySelector('form').onsubmit=e=>{e.preventDefault();const text=box.value.trim();if(!text)return;box.value='';send.disabled=true;if(target){const t=target; t.run.open=t.row.open=true;t.direct.before(el('div','thread-message','你：'+text),el('div','thread-message','Steer：这项任务的最新状态是「'+t.activity.textContent+'」。'));t.peek.scrollIntoView({block:'nearest'});box.focus()}else{ask(text);box.focus()}};box.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();document.querySelector('form').requestSubmit()}};
+user('看看 MR !318 能不能合入。');check();
+</script></body></html>
