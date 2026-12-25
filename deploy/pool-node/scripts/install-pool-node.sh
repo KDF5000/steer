@@ -198,9 +198,9 @@ if ! "${DOCKER_CMD[@]}" image inspect "$IMAGE" >/dev/null 2>&1; then
     fi
     cat > "$BUILD_TMP/Dockerfile" <<DOCKERFILE
 FROM ${BASE_IMG}
-RUN sed -i 's/deb.debian.org/mirrors.tuna.tsinghua.edu.cn/g; s/security.debian.org/mirrors.tuna.tsinghua.edu.cn/g' /etc/apt/sources.list.d/debian.sources \\
+RUN sed -i 's|http://deb.debian.org|https://mirrors.tuna.tsinghua.edu.cn|g; s|http://security.debian.org|https://mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list.d/debian.sources \\
  && apt-get update && apt-get install -y --no-install-recommends \\
-      ca-certificates git ripgrep jq curl python3 \\
+      bubblewrap ca-certificates git ripgrep jq curl python3 \\
     && rm -rf /var/lib/apt/lists/*
 COPY relay-shim /usr/local/bin/relay-shim
 RUN chmod 0755 /usr/local/bin/relay-shim \\
@@ -213,6 +213,18 @@ ENV RELAY_PROXY_SOCK=/run/relay/proxy.sock
 DOCKERFILE
     "${DOCKER_CMD[@]}" build -t "$IMAGE" "$BUILD_TMP"
   fi
+fi
+
+# Older prebuilt or already-installed images lack Trae's Linux sandbox launcher.
+if ! "${DOCKER_CMD[@]}" run --rm --network none --entrypoint /bin/sh "$IMAGE" \
+  -c 'command -v bwrap >/dev/null'; then
+  echo "  Installing bubblewrap in $IMAGE ..."
+  "${DOCKER_CMD[@]}" build -t "$IMAGE" - <<DOCKERFILE
+FROM ${IMAGE}
+RUN sed -i 's|http://mirrors.tuna.tsinghua.edu.cn|https://mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list.d/debian.sources \\
+    && apt-get update && apt-get install -y --no-install-recommends bubblewrap \\
+    && rm -rf /var/lib/apt/lists/*
+DOCKERFILE
 fi
 
 echo "[4/5] Cleaning up legacy standalone steer-proxy service (if any) ..."
