@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Steer 会话排版对比</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #f5f6f8;
+    color: #202124;
+    font-family: Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    line-height: 1.6;
+  }
+  main { max-width: 1840px; margin: auto; padding: clamp(16px, 3vw, 40px); }
+  header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 14px; margin-bottom: 24px; }
+  header h1 { margin: 0; font-size: clamp(22px, 3.2vw, 32px); }
+  header p { margin: 7px 0 0; color: #555a64; font-size: 14px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+  .controls > div { display: flex; flex-wrap: wrap; gap: 6px; }
+  button {
+    padding: 8px 12px; border: 1px solid #d1d4dc; border-radius: 7px;
+    background: white; color: #343740; font: inherit; font-size: 14px; cursor: pointer;
+  }
+  button[aria-pressed="true"] { background: #272a32; color: white; border-color: #272a32; }
+  :focus-visible { outline: 2px solid #5556cf; outline-offset: 3px; }
+  .comparison {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(300px, 1fr));
+    gap: clamp(12px, 2vw, 24px);
+    overflow-x: auto;
+  }
+  section { width: 100%; max-width: 910px; min-width: 0; justify-self: center; }
+  .comparison[data-width="compact"] {
+    grid-template-columns: repeat(2, minmax(300px, 375px));
+    justify-content: safe center;
+  }
+  .scroll-hint { display: none; color: #555a64; font-size: 13px; margin: -8px 0 12px; }
+  @media (max-width: 660px) { .scroll-hint { display: block; } }
+  section > h2 { margin: 0 0 10px; font-size: 15px; font-weight: 650; }
+  article {
+    background: white; border: 1px solid #dfe2e8; border-radius: 12px;
+    padding: clamp(13px, 2vw, 24px); min-width: 0;
+  }
+  .ws-chat-message { margin-bottom: 18px; overflow-wrap: anywhere; }
+  .after .ws-chat-message { margin-bottom: 26px; }
+  .after .ws-chat-message.user { margin-bottom: 24px; }
+  article .ws-chat-message:last-child { margin-bottom: 0; }
+  .user { width: fit-content; max-width: 78%; margin-left: auto; }
+  .user p { margin: 0; padding: 10px 14px; border-radius: 15px; background: #edf4ff; color: #172d4f; font-size: 14px; }
+  .status { color: #686d78; font-size: 12px; font-variant-numeric: tabular-nums; font-weight: 520; }
+  .process { margin-bottom: 10px; }
+  .divider { height: 1px; margin-top: 9px; background: #eef0f3; }
+  .ws-chat-message .ws-markdown { color: #18191d; font-size: 14px; font-weight: 450; line-height: 1.58; }
+  .ws-chat-message .ws-markdown :is(p, ul, pre, table) { margin: 0 0 8px; }
+  .ws-chat-message .ws-markdown p { white-space: pre-wrap; }
+  .ws-chat-message .ws-markdown :is(h1, h2, h3) { margin: 16px 0 6px; font-weight: 600; line-height: 1.45; text-wrap: balance; }
+  .ws-chat-message .ws-markdown h1 { font-size: 1.28em; }
+  .ws-chat-message .ws-markdown h2 { font-size: 1.08em; }
+  .ws-chat-message .ws-markdown ul { padding-inline-start: 1.6em; }
+  .ws-chat-message .ws-markdown li + li { margin-top: 1px; }
+  .ws-markdown > :first-child { margin-top: 0 !important; }
+  .ws-markdown > :last-child { margin-bottom: 0 !important; }
+  .ws-markdown table { display: block; width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 0.92em; }
+  .ws-markdown :is(th, td) { padding: 8px 10px; border: 1px solid #dedfe3; text-align: left; }
+  .ws-markdown th { background: #f6f6f7; font-weight: 620; }
+  .ws-markdown a { color: #4e51bd; text-decoration: underline; text-underline-offset: 2px; }
+  .ws-markdown :not(pre) > code {
+    padding: 0.16em 0.38em; border-radius: 5px; background: #f1f1f3;
+    font-family: "Geist Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 0.88em;
+  }
+  .ws-markdown :is(th, td):last-child { min-width: 270px; }
+  .ws-markdown pre {
+    padding: 13px; border-radius: 9px; background: #25262b; color: #f3f3f4;
+    white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .ws-markdown pre code { font-size: 0.88em; }
+:is(.ws-chat-message.agent, article) .steer-answer-prose {
+  font-size: 0.9375rem;
+  line-height: 1.7;
+
+  p {
+    font-size: inherit;
+    line-height: inherit;
+  }
+
+  > :is(p, ul, ol, blockquote, pre, table) {
+    margin-block-end: 0.8em;
+  }
+
+  > :is(h1, h2, h3, h4, h5, h6) {
+    margin-block: 1.35em 0.3em;
+    font-weight: 620;
+    line-height: 1.4;
+    text-wrap: balance;
+  }
+
+  > h1 {
+    font-size: 1.4em;
+  }
+
+  > h2 {
+    font-size: 1.2em;
+  }
+
+  > h3 {
+    font-size: 1.07em;
+  }
+
+  li + li {
+    margin-block-start: 0.25em;
+  }
+
+  > :first-child {
+    margin-block-start: 0;
+  }
+
+  > :last-child {
+    margin-block-end: 0;
+  }
+}
+
+</style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>Steer 会话排版对比</h1>
+        <p>同一段示例回复，对比字号、行高和标题留白。</p>
+      </div>
+      <div class="controls">
+        <div role="group" aria-label="示例内容">
+          <button type="button" data-sample="reply" aria-pressed="true">截图中的回复</button>
+          <button type="button" data-sample="sample" aria-pressed="false">标题与表格</button>
+        </div>
+        <div role="group" aria-label="预览宽度">
+          <button type="button" data-width="desktop" aria-pressed="true">桌面</button>
+          <button type="button" data-width="compact" aria-pressed="false">窄屏</button>
+        </div>
+      </div>
+    </header>
+    <p class="scroll-hint">向右滑动查看优化后</p>
+    <div class="comparison" data-width="desktop" tabindex="0" role="region" aria-label="左右排版对比">
+      <section aria-labelledby="before-title">
+        <h2 id="before-title">优化前</h2>
+        <article class="before"></article>
+      </section>
+      <section aria-labelledby="after-title">
+        <h2 id="after-title">优化后</h2>
+        <article class="after"></article>
+      </section>
+    </div>
+  </main>
+  <template id="reply">
+    <div class="ws-chat-message agent">
+      <div class="process">
+        <span class="status">Completed in 2m 34s</span>
+        <div class="divider" aria-hidden="true"></div>
+      </div>
+      <div class="ws-markdown">
+        <p>已提交并推送到 <code>main</code>（<code>d013752</code>），新版 <code>steer-web</code> 已上线。刷新现有会话就能看到效果。 <a href="https://steer.byted.org/">打开 Steer</a></p>
+        <p>会话页和分享页的 Agent 回复正文现在铺满消息栏，采用 <strong>15px 字号、1.7 倍行高</strong>，保留调整后的标题留白和状态分隔线。</p>
+        <p>81 项前端测试和 TypeScript 检查通过。线上容器健康，已确认会话页和分享页均加载新版样式。这次在现网前端构建基线上叠加排版提交，保留了部署前的镜像供回滚。</p>
+      </div>
+    </div>
+  </template>
+  <template id="sample">
+    <div class="ws-chat-message user"><p>帮我整理一下扫描任务的验证方案。</p></div>
+    <div class="ws-chat-message agent">
+      <div class="process">
+        <span class="status">已完成 · 32s</span>
+        <div class="divider" aria-hidden="true"></div>
+      </div>
+      <div class="ws-markdown">
+        <h1>扫描任务验证方案</h1>
+        <p>建议先在测试环境跑完一个完整轮次，观察同一个对象被多个分片命中时，汇总结果是否仍然只计一次。再单独构造分片失败和服务重启的场景，确认状态、计数和日志能对上。</p>
+        <h2>先验证一轮的完成条件</h2>
+        <p>把扫描间隔缩短，并准备一份已知对象数的测试数据。每个分片结束后记录处理数量，只有所有分片都成功时，才将这一轮标记为完成。</p>
+        <ul>
+          <li>正常轮次输出总数与去重后的期望值。</li>
+          <li>失败轮次保留原因，避免把未知结果显示成零。</li>
+        </ul>
+        <h2>核对验收指标</h2>
+        <table tabindex="0" aria-label="验收指标，可横向滚动">
+          <thead><tr><th>场景</th><th>预期状态</th><th>核对项</th></tr></thead>
+          <tbody>
+            <tr><td>全量扫描完成</td><td>成功</td><td>覆盖全部分片，合计数与已知对象数一致</td></tr>
+            <tr><td>单分片超时</td><td>未完成，等待重试</td><td>保留失败分片标识和重试记录</td></tr>
+          </tbody>
+        </table>
+        <pre><code>scan-report --round latest --show-shards --include-failures</code></pre>
+      </div>
+    </div>
+    <div class="ws-chat-message user"><p>把异常场景也加进验收清单。</p></div>
+  </template>
+  <script>
+    const comparison = document.querySelector('.comparison');
+    const articles = comparison.querySelectorAll('article');
+    function renderSample(id) {
+      const sample = document.getElementById(id);
+      for (const article of articles) {
+        const content = sample.content.cloneNode(true);
+        if (article.classList.contains('after')) {
+          content.querySelector('.ws-markdown').classList.add('steer-answer-prose');
+        }
+        article.replaceChildren(content);
+      }
+    }
+    function bindButtons(key, select) {
+      const buttons = document.querySelectorAll(`.controls button[data-${key}]`);
+      for (const button of buttons) {
+        button.addEventListener('click', () => {
+          select(button.dataset[key]);
+          for (const choice of buttons) {
+            choice.setAttribute('aria-pressed', String(choice === button));
+          }
+        });
+      }
+    }
+    renderSample('reply');
+    bindButtons('sample', renderSample);
+    bindButtons('width', width => { comparison.dataset.width = width; });
+  </script>
+</body>
+</html>
