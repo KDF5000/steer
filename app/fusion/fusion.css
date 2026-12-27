@@ -5852,12 +5852,6 @@ button.ws-chat-response-meta:focus-visible {
   }
 }
 
-.ws-chat-response-divider {
-  height: 1px;
-  margin-top: 12px;
-  background: var(--ws-border);
-}
-
 .ws-chat-message-actions {
   display: flex;
   align-items: center;
@@ -10970,11 +10964,11 @@ button.ws-chat-response-meta:focus-visible {
   padding: 26px 20px 20px;
 }
 .ws-chat-message {
-  margin-bottom: 18px;
+  margin-bottom: 26px;
 }
 .ws-chat-message.user {
   max-width: min(78%, 700px);
-  margin-bottom: 18px;
+  margin-bottom: 24px;
 }
 .ws-chat-message.user > div {
   padding: 10px 14px;
@@ -10985,6 +10979,7 @@ button.ws-chat-response-meta:focus-visible {
   margin-bottom: 10px;
 }
 .ws-chat-response-divider {
+  height: 1px;
   margin-top: 9px;
   background: #eef0f3;
 }

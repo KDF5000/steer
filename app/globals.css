@@ -11,6 +11,51 @@
   min-width: 100%;
 }
 
+:is(.ws-chat-message.agent, article) .steer-answer-prose {
+  font-size: 0.9375rem;
+  line-height: 1.7;
+
+  p {
+    font-size: inherit;
+    line-height: inherit;
+  }
+
+  > :is(p, ul, ol, blockquote, pre, table) {
+    margin-block-end: 0.8em;
+  }
+
+  > :is(h1, h2, h3, h4, h5, h6) {
+    margin-block: 1.35em 0.3em;
+    font-weight: 620;
+    line-height: 1.4;
+    text-wrap: balance;
+  }
+
+  > h1 {
+    font-size: 1.4em;
+  }
+
+  > h2 {
+    font-size: 1.2em;
+  }
+
+  > h3 {
+    font-size: 1.07em;
+  }
+
+  li + li {
+    margin-block-start: 0.25em;
+  }
+
+  > :first-child {
+    margin-block-start: 0;
+  }
+
+  > :last-child {
+    margin-block-end: 0;
+  }
+}
+
 :root {
   --steer-action: #2f3036;
   --steer-action-hover: #202126;

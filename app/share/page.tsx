@@ -99,7 +99,13 @@ export default function SharedConversationPage() {
                         />
                       </div>
                     )}
-                    <div className={styles.markdown}>
+                    <div
+                      className={
+                        message.role === 'agent'
+                          ? `${styles.markdown} steer-answer-prose`
+                          : styles.markdown
+                      }
+                    >
                       <ReactMarkdown
                         remarkPlugins={messageRemarkPlugins}
                         rehypePlugins={messageRehypePlugins}

@@ -517,9 +517,11 @@ const Markdown = memo(function Markdown({
   workspaceRunId,
   workspaceFilePath,
   renderFlowcharts = false,
+  answerProse = false,
 }: {
   children: string;
   renderFlowcharts?: boolean;
+  answerProse?: boolean;
   onOpenWorkspaceFile?: (
     path: string,
     runId?: string,
@@ -549,7 +551,9 @@ const Markdown = memo(function Markdown({
   );
   return (
     <MarkdownWorkspaceContext.Provider value={workspace}>
-      <div className="ws-markdown">
+      <div
+        className={answerProse ? 'ws-markdown steer-answer-prose' : 'ws-markdown'}
+      >
         <ReactMarkdown
           remarkPlugins={messageRemarkPlugins}
           rehypePlugins={messageRehypePlugins}
@@ -5727,6 +5731,7 @@ function ChatView({
                           message.text && (!delegatedElsewhere || terminal) ? (
                             <div aria-live={terminal ? undefined : 'polite'}>
                               <Markdown
+                                answerProse
                                 renderFlowcharts={terminal}
                                 workspaceRunId={message.runId}
                                 onOpenWorkspaceFile={openWorkspaceFile}
