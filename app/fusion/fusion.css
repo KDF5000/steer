@@ -258,13 +258,20 @@
   width: 100%;
   max-width: 100%;
   height: auto;
-  flex-wrap: wrap;
+  align-items: stretch;
+  flex-wrap: nowrap;
   justify-content: flex-start;
-  row-gap: 8px;
-  border-bottom: 1px solid var(--ws-divider);
+  overflow-x: auto;
+  scrollbar-width: none;
+  box-shadow: inset 0 -1px var(--ws-divider);
 }
-.ws-automation-page .ws-system-tabs button {
+.ws-automation-page .ws-system-tabs [data-slot='tabs-trigger'] {
+  height: auto;
   flex: none;
+  white-space: nowrap;
+}
+.ws-automation-page .ws-system-tabs [data-slot='tabs-trigger']::after {
+  bottom: -1px;
 }
 .ws-automation-setting-row {
   display: flex;
@@ -13536,16 +13543,6 @@ button.ws-chat-response-meta:focus-visible {
   }
   .ws-automation-repo-actions {
     flex-wrap: wrap;
-  }
-  .ws-automation-page .ws-system-tabs {
-    max-width: 100%;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .ws-automation-page .ws-system-tabs [data-slot='tabs-trigger'] {
-    flex: none;
-    white-space: nowrap;
   }
 }
 
