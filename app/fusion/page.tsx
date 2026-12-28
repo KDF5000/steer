@@ -85,6 +85,8 @@ import { AutomationView } from './automation';
 import { VerificationView } from './verification';
 import hljs from 'highlight.js/lib/common';
 import {
+  agentMatchesRuntime,
+  agentsForRuntimes,
   executionMachineName,
   runExecutionLocation,
 } from '@/lib/execution-machine';
@@ -1342,19 +1344,45 @@ export default function Fusion() {
   const sharedProjectAgents = agentList.filter((agent) =>
     sharedProjectGrants.some((share) => share.resourceId === agent.id),
   );
-  const currentAgent = collaborationShare
-    ? collaborationAgent
-    : sharedAgentProject && sharedProjectAgents.length
-      ? sharedProjectAgents.find((agent) => agent.id === chatAgent) ||
-        sharedProjectAgents[0]
-      : agentList.find((agent) => agent.id === chatAgent) || agentList[0];
-  const sharedAgentGrant =
-    sharedProjectGrants.find(
-      (share) => share.resourceId === currentAgent?.id,
-    ) ||
-    resourceShares.find(
-      (share) => share.id === activeChatSession?.sharedAgentGrantId,
-    );
+  const selectedProject = collaborationShare
+    ? collaborationProject
+    : projectList.find((project) => project.id === chatProject);
+  const composerExecutionRuntimeId =
+    activeChatSession?.executionRuntimeId || null;
+  const sharedExecutionLocked = Boolean(
+    collaborationShare ||
+    activeChatSession?.sharedAgentGrantId ||
+    sharedAgentProject?.sharedAgentGrantId,
+  );
+  const localProject =
+    !sharedExecutionLocked && selectedProject?.workspaceKind === 'local'
+      ? selectedProject
+      : undefined;
+  // Older directory projects may resolve the machine through a runtime
+  // binding or the Agent of their most recently created session.
+  const legacyProjectSession =
+    localProject && !localProject.nodeId && !localProject.runtimeId
+      ? chatSessions.reduce<ChatSessionRecord | undefined>(
+          (latest, session) =>
+            session.projectId === localProject.id &&
+            (!latest || session.createdAt > latest.createdAt)
+              ? session
+              : latest,
+          undefined,
+        )
+      : undefined;
+  const machineRuntimeId = localProject
+    ? localProject.runtimeId ||
+      agentList.find((agent) => agent.id === legacyProjectSession?.agentId)
+        ?.runtimeId
+    : composerExecutionRuntimeId;
+  const composerMachineId =
+    localProject?.nodeId ||
+    (machineRuntimeId
+      ? runtimeNodes.find((node) =>
+          node.runtimes?.some((runtime) => runtime.id === machineRuntimeId),
+        )?.id
+      : undefined);
   const activeSharedAgentAccess =
     sharedAgentProject?.sharedAgentAccess ||
     activeChatSession?.sharedAgentAccess;
@@ -1365,11 +1393,6 @@ export default function Fusion() {
     collaborationShare &&
     !collaborationShare.owned &&
     collaborationShare.permission !== 'execute',
-  );
-  const sharedExecutionLocked = Boolean(
-    collaborationShare ||
-    activeChatSession?.sharedAgentGrantId ||
-    sharedAgentProject?.sharedAgentGrantId,
   );
   const composerRuntimeRefresh = useRef(false);
   const refreshComposerRuntimes = useCallback(() => {
@@ -1407,11 +1430,32 @@ export default function Fusion() {
       nodeLabels: node.labels,
     })),
   );
-  const selectedProject = collaborationShare
-    ? collaborationProject
-    : projectList.find((project) => project.id === chatProject);
-  const composerExecutionRuntimeId =
-    activeChatSession?.executionRuntimeId || null;
+  const projectRuntimeChoices =
+    !sharedExecutionLocked && (localProject || composerExecutionRuntimeId)
+      ? runtimeChoices.filter((runtime) => runtime.nodeId === composerMachineId)
+      : undefined;
+  const projectChatAgents = agentsForRuntimes(
+    agentList.filter((agent) => !agent.shared),
+    localProject ? projectRuntimeChoices : undefined,
+  );
+  const currentAgent = collaborationShare
+    ? collaborationAgent
+    : sharedAgentProject && sharedProjectAgents.length
+      ? sharedProjectAgents.find((agent) => agent.id === chatAgent) ||
+        sharedProjectAgents[0]
+      : localProject && !chatSession
+        ? projectChatAgents.find((agent) => agent.id === chatAgent) ||
+          projectChatAgents[0]
+        : agentList.find((agent) => agent.id === chatAgent) || agentList[0];
+  const sharedAgentGrant =
+    sharedProjectGrants.find((share) => share.resourceId === currentAgent?.id) ||
+    resourceShares.find(
+      (share) => share.id === activeChatSession?.sharedAgentGrantId,
+    );
+  const projectAgentChanged =
+    localProject && !chatSession && currentAgent?.id !== chatAgent;
+  const composerModelOverride = projectAgentChanged ? null : chatModelOverride;
+  const composerReasoningEffort = projectAgentChanged ? null : chatReasoningEffort;
   const latestExecutionLocation = messages.findLast(
     (message) =>
       message.role === 'agent' &&
@@ -1422,7 +1466,7 @@ export default function Fusion() {
   const currentMachineName = executionMachineName(
     runtimeNodes,
     composerExecutionRuntimeId,
-    selectedProject?.nodeId,
+    composerMachineId || selectedProject?.nodeId,
     currentAgent?.runtimeId,
     latestExecutionLocation?.nodeId,
   );
@@ -2444,8 +2488,8 @@ export default function Fusion() {
         agentId: currentAgent.id,
         ...(!options?.targetAgentId
           ? {
-              model: chatModelOverride || '',
-              reasoningEffort: chatReasoningEffort || '',
+              model: composerModelOverride || '',
+              reasoningEffort: composerReasoningEffort || '',
             }
           : {}),
         ...(chatProject !== 'none' ? { projectId: chatProject } : {}),
@@ -2462,6 +2506,11 @@ export default function Fusion() {
       if (persistedAttachments?.length === images.length)
         images.forEach((image) => URL.revokeObjectURL(image.url));
       setChatImages([]);
+      if (projectAgentChanged) {
+        setChatAgent(currentAgent.id);
+        setChatModelOverride(composerModelOverride);
+        setChatReasoningEffort(composerReasoningEffort);
+      }
       setChatSession(result.sessionId);
       setExpandedSessionGroups((current) => {
         const group =
@@ -2479,13 +2528,17 @@ export default function Fusion() {
             id: result.sessionId,
             title: (text || images[0]?.file.name || 'Image').slice(0, 72),
             agentId: currentAgent.id,
-            modelOverride: chatModelOverride,
-            reasoningEffort: chatReasoningEffort,
+            modelOverride: composerModelOverride,
+            reasoningEffort: composerReasoningEffort,
             projectId: chatProject === 'none' ? null : chatProject,
             executionRuntimeId:
               currentAgent.runtimeId ||
               runtimeNodes
-                .find((node) => node.id === selectedProject?.nodeId)
+                .find(
+                  (node) =>
+                    node.id ===
+                    (localProject ? composerMachineId : selectedProject?.nodeId),
+                )
                 ?.runtimes?.find(
                   (runtime) =>
                     runtime.provider === currentAgent.runtimeProvider,
@@ -2508,8 +2561,8 @@ export default function Fusion() {
                   updatedAt: now,
                   lastMessageAt: now,
                   agentId: currentAgent.id,
-                  modelOverride: chatModelOverride,
-                  reasoningEffort: chatReasoningEffort,
+                  modelOverride: composerModelOverride,
+                  reasoningEffort: composerReasoningEffort,
                   sharedAgentGrantId:
                     sharedAgentGrant?.id || existing.sharedAgentGrantId,
                   sharedAgentAccess: sharedAgentGrant
@@ -3858,11 +3911,11 @@ export default function Fusion() {
                   ? currentAgent
                     ? [currentAgent]
                     : []
-                  : agentList.filter((agent) => !agent.shared)
+                  : projectChatAgents
             }
             agent={currentAgent}
-            modelOverride={chatModelOverride}
-            reasoningEffort={chatReasoningEffort}
+            modelOverride={composerModelOverride}
+            reasoningEffort={composerReasoningEffort}
             onReasoningEffort={setChatReasoningEffort}
             onRefreshRuntimes={refreshComposerRuntimes}
             modelRuntimes={runtimeChoices}
@@ -3912,29 +3965,7 @@ export default function Fusion() {
                   viewOnly: Boolean(activeChatSession?.sharedAgentGrantId),
                 });
             }}
-            projectRuntimeChoices={
-              !sharedExecutionLocked &&
-              (selectedProject?.workspaceKind === 'local' ||
-                composerExecutionRuntimeId)
-                ? runtimeChoices.filter((runtime) =>
-                    runtimeNodes.some(
-                      (node) =>
-                        node.id ===
-                          (selectedProject?.workspaceKind === 'local'
-                            ? selectedProject.nodeId
-                            : runtimeNodes.find((candidate) =>
-                                candidate.runtimes?.some(
-                                  (item) =>
-                                    item.id === composerExecutionRuntimeId,
-                                ),
-                              )?.id) &&
-                        node.runtimes?.some(
-                          (item) => item.id === runtime.runtimeId,
-                        ),
-                    ),
-                  )
-                : undefined
-            }
+            projectRuntimeChoices={projectRuntimeChoices}
             projects={
               collaborationShare
                 ? collaborationProject
@@ -5039,10 +5070,8 @@ function ChatView({
         sessionId && (selectedProject || agent?.workspaceKind === 'local'),
       ) &&
       item.id !== agent?.id &&
-      projectRuntimeChoices?.some(
-        (runtime) =>
-          runtime.provider === item.runtimeProvider &&
-          (!item.runtimeId || item.runtimeId === runtime.runtimeId),
+      projectRuntimeChoices?.some((runtime) =>
+        agentMatchesRuntime(item, runtime),
       ),
   );
   const quoteMessage = (message: ChatMessage) => {
@@ -5296,7 +5325,7 @@ function ChatView({
     });
     return () => cancelAnimationFrame(frame);
   }, [messageFocus, sessionLoading, focusedIndex]);
-  if (!agent)
+  if (!agent && !(selectedProject && projectRuntimeChoices))
     return (
       <section className="ws-chat-page is-empty">
         <Empty
@@ -5468,11 +5497,17 @@ function ChatView({
             )}
             {!sessionLoading && !hasMessages && (
               <div className="ws-chat-welcome">
-                <h1>{t('What would you like to work on?')}</h1>
+                <h1>
+                  {agent
+                    ? t('What would you like to work on?')
+                    : t('No agents available')}
+                </h1>
                 <p>
-                  {selectedProject
-                    ? `Work with ${agent.name} directly in ${selectedProject.name}. Relay runs on the machine where this project path exists.`
-                    : `Choose a project, then work with ${agent.name} on its local or remote Runtime.`}
+                  {!agent
+                    ? t('No Agent has a matching Runtime on this project’s machine.')
+                    : selectedProject
+                      ? `Work with ${agent.name} directly in ${selectedProject.name}. Relay runs on the machine where this project path exists.`
+                      : `Choose a project, then work with ${agent.name} on its local or remote Runtime.`}
                 </p>
               </div>
             )}
@@ -5545,13 +5580,15 @@ function ChatView({
                       <span className="ws-agent-avatar">
                         {message.role === 'user'
                           ? 'K'
-                          : (message.context?.agentName || agent.name)[0]}
+                          : (message.context?.agentName || agent?.name || 'A')[0]}
                       </span>
                       <div>
                         <strong>
                           {message.role === 'user'
                             ? 'You'
-                            : message.context?.agentName || agent.name}
+                            : message.context?.agentName ||
+                              agent?.name ||
+                              t('Agent')}
                         </strong>
                         {message.role === 'agent' && !delegatedElsewhere && (
                           <div
@@ -5914,7 +5951,8 @@ function ChatView({
                                     <Quote aria-hidden="true" />
                                   </button>
                                 )}
-                              {message.context?.delegated &&
+                              {agent &&
+                                message.context?.delegated &&
                                 message.context.agentId !== agent.id &&
                                 message.status === 'succeeded' && (
                                   <button
@@ -6186,22 +6224,24 @@ function ChatView({
                   </div>
                   <footer className="ws-chatbox-footer">
                     <div className="ws-chatbox-context">
-                      <AgentModelPicker
-                        agent={agent}
-                        agents={agents}
-                        modelOverride={modelOverride}
-                        reasoningEffort={reasoningEffort}
-                        onReasoningEffort={onReasoningEffort}
-                        onRefresh={onRefreshRuntimes}
-                        runtimes={projectRuntimeChoices || modelRuntimes}
-                        runtimeRestricted={Boolean(projectRuntimeChoices)}
-                        disabled={working || readOnly || sessionLoading}
-                        agentLocked={agentSelectionLocked}
-                        onSelect={(id, model) => {
-                          setDelegationTarget(undefined);
-                          onAgentModel(id, model);
-                        }}
-                      />
+                      {agent && (
+                        <AgentModelPicker
+                          agent={agent}
+                          agents={agents}
+                          modelOverride={modelOverride}
+                          reasoningEffort={reasoningEffort}
+                          onReasoningEffort={onReasoningEffort}
+                          onRefresh={onRefreshRuntimes}
+                          runtimes={projectRuntimeChoices || modelRuntimes}
+                          runtimeRestricted={Boolean(projectRuntimeChoices)}
+                          disabled={working || readOnly || sessionLoading}
+                          agentLocked={agentSelectionLocked}
+                          onSelect={(id, model) => {
+                            setDelegationTarget(undefined);
+                            onAgentModel(id, model);
+                          }}
+                        />
+                      )}
                       <Select
                         value={project}
                         disabled={
@@ -6267,8 +6307,8 @@ function ChatView({
                         disabled={
                           readOnly ||
                           (!working &&
-                            !draftInput.trim() &&
-                            images.length === 0)
+                            (!agent ||
+                              (!draftInput.trim() && images.length === 0)))
                         }
                         onClick={() => working && onStop()}
                       >
@@ -6293,7 +6333,8 @@ function ChatView({
                     readOnlyReason ||
                       'This conversation is shared with view permission.',
                   )
-                : `${agent.name} · ${runtimeLabel} · ${modelOverride || agent.model}`}
+                : agent &&
+                  `${agent.name} · ${runtimeLabel} · ${modelOverride || agent.model}`}
             </p>
           </div>
         </section>

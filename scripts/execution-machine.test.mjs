@@ -13,7 +13,7 @@ const code = ts.transpileModule(source, {
     module: ts.ModuleKind.ESNext,
   },
 }).outputText;
-const { executionMachineName, runExecutionLocation } = await import(
+const { agentsForRuntimes, executionMachineName, runExecutionLocation } = await import(
   `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
 );
 const nodes = [
@@ -28,6 +28,19 @@ const nodes = [
     runtimes: [{ id: 'machine-b/trae' }],
   },
 ];
+
+test('project Agent choices match the machine Runtime ID or automatic provider', () => {
+  const agents = [
+    { id: 'other-machine', runtimeId: 'machine-b/trae', runtimeProvider: 'trae' },
+    { id: 'bound', runtimeId: 'machine-a/trae', runtimeProvider: 'trae' },
+    { id: 'automatic', runtimeProvider: 'trae' },
+    { id: 'missing-provider', runtimeProvider: 'claude' },
+  ];
+  const runtimes = [{ runtimeId: 'machine-a/trae', provider: 'trae' }];
+  assert.deepEqual(agentsForRuntimes(agents, runtimes), agents.slice(1, 3));
+  assert.deepEqual(agentsForRuntimes(agents, []), []);
+  assert.equal(agentsForRuntimes(agents), agents);
+});
 
 test('existing session shows its execution machine after Agent/project changes', () => {
   assert.equal(

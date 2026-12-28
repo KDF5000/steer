@@ -17,6 +17,7 @@ import {
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useI18n } from '@/lib/i18n';
 import type { AgentProfile, RuntimeModel } from '@/lib/domain';
+import { agentMatchesRuntime } from '@/lib/execution-machine';
 
 export type AgentModelRuntime = {
   provider: string;
@@ -79,11 +80,7 @@ export function AgentModelPicker({
     return runtimeFor(item)?.defaultModel || t('Runtime default');
   };
   const runtimeFor = (item: AgentProfile) =>
-    runtimes.find(
-      (runtime) =>
-        runtime.provider === item.runtimeProvider &&
-        (!item.runtimeId || item.runtimeId === runtime.runtimeId),
-    );
+    runtimes.find((runtime) => agentMatchesRuntime(item, runtime));
   useEffect(() => {
     if (!open || !onRefresh) return;
     onRefresh();

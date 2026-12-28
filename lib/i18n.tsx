@@ -1194,6 +1194,8 @@ const zhCN: Record<string, string> = {
   'unknown time': '时间未知',
   'Version unavailable': '版本不可用',
   'Create an Agent to start': '创建智能体后开始',
+  'No Agent has a matching Runtime on this project’s machine.':
+    '此项目绑定的机器上暂无运行环境匹配的智能体。',
   'Connect a Runtime through Relay, then create an Agent.':
     '先通过 Relay 连接运行环境，然后创建智能体。',
   'What would you like to work on?': '你想处理什么？',

@@ -1,4 +1,31 @@
-import type { ChatMessage, RelayEvent, RelayNode, RelayRun } from './domain';
+import type {
+  AgentProfile,
+  ChatMessage,
+  RelayEvent,
+  RelayNode,
+  RelayRun,
+} from './domain';
+
+export function agentMatchesRuntime(
+  agent: AgentProfile,
+  runtime: { provider: string; runtimeId: string },
+): boolean {
+  return (
+    runtime.provider === agent.runtimeProvider &&
+    (!agent.runtimeId || agent.runtimeId === runtime.runtimeId)
+  );
+}
+
+export function agentsForRuntimes(
+  agents: AgentProfile[],
+  runtimes?: { provider: string; runtimeId: string }[],
+): AgentProfile[] {
+  return runtimes
+    ? agents.filter((agent) =>
+        runtimes.some((runtime) => agentMatchesRuntime(agent, runtime)),
+      )
+    : agents;
+}
 
 type ExecutionLocation = NonNullable<ChatMessage['executionLocation']>;
 
