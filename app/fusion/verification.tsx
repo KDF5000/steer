@@ -124,6 +124,9 @@ export function VerificationView({
           agents: data.agents ?? [],
           projects: data.projects ?? [],
           skills: data.skills ?? [],
+          runtimes: (data.relay.nodes ?? []).flatMap(
+            (node) => node.runtimes ?? [],
+          ),
         });
         setResourcesError('');
       })

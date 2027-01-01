@@ -20,6 +20,7 @@ type verificationSuitePayload struct {
 	Name                string                   `json:"name"`
 	Description         string                   `json:"description"`
 	AgentID             string                   `json:"agentId"`
+	Model               *string                  `json:"model"`
 	SkillIDs            []string                 `json:"skillIds"`
 	ProjectID           string                   `json:"projectId"`
 	TargetRepoURL       string                   `json:"targetRepoUrl"`
@@ -87,6 +88,11 @@ func (s *Server) createVerificationSuite(w http.ResponseWriter, r *http.Request)
 		writeVerificationError(w, http.StatusBadRequest, "agent not found: "+strings.TrimSpace(body.AgentID))
 		return
 	}
+	model, err := verificationModel(body.Model)
+	if err != nil {
+		writeVerificationError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if cron := strings.TrimSpace(body.ScheduleCron); cron != "" {
 		if _, err := parseVerificationCron(cron); err != nil {
 			writeVerificationError(w, http.StatusBadRequest, "invalid scheduleCron: "+err.Error())
@@ -106,6 +112,7 @@ func (s *Server) createVerificationSuite(w http.ResponseWriter, r *http.Request)
 		Name:                name,
 		Description:         strings.TrimSpace(body.Description),
 		AgentID:             strings.TrimSpace(body.AgentID),
+		Model:               model,
 		SkillIDs:            body.SkillIDs,
 		ProjectID:           strings.TrimSpace(body.ProjectID),
 		TargetRepoURL:       strings.TrimSpace(body.TargetRepoURL),
@@ -154,12 +161,23 @@ func (s *Server) updateVerificationSuite(w http.ResponseWriter, r *http.Request)
 		existing.Name = strings.TrimSpace(body.Name)
 	}
 	existing.Description = strings.TrimSpace(body.Description)
+	previousAgentID := existing.AgentID
 	if strings.TrimSpace(body.AgentID) != "" {
 		if _, err := s.store.Agent(r.Context(), ws, strings.TrimSpace(body.AgentID)); err != nil {
 			writeVerificationError(w, http.StatusBadRequest, "agent not found: "+strings.TrimSpace(body.AgentID))
 			return
 		}
 		existing.AgentID = strings.TrimSpace(body.AgentID)
+	}
+	if body.Model != nil {
+		model, err := verificationModel(body.Model)
+		if err != nil {
+			writeVerificationError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		existing.Model = model
+	} else if strings.TrimSpace(body.AgentID) != "" && strings.TrimSpace(body.AgentID) != previousAgentID {
+		existing.Model = ""
 	}
 	if body.SkillIDs != nil {
 		existing.SkillIDs = body.SkillIDs
@@ -391,6 +409,7 @@ func (s *Server) dispatchVerificationRun(ctx context.Context, suite store.Verifi
 	}
 	in := chatRequest{
 		AgentID:        suite.AgentID,
+		Model:          &suite.Model,
 		SkillIDs:       suite.SkillIDs,
 		ProjectID:      optionalTrimmed(suite.ProjectID),
 		Prompt:         buildVerificationPrompt(suite, run, req) + monitorPrompt,
@@ -505,6 +524,7 @@ func (s *Server) startVerificationTriage(ctx context.Context, suite store.Verifi
 	}
 	result, _, err := s.submitConversationTask(ctx, suite.WorkspaceID, chatRequest{
 		AgentID:        suite.AgentID,
+		Model:          &suite.Model,
 		SkillIDs:       suite.SkillIDs,
 		ProjectID:      optionalTrimmed(suite.ProjectID),
 		SessionID:      optionalTrimmed(sessionID),
@@ -531,4 +551,14 @@ func (s *Server) failVerificationRun(ctx context.Context, suite store.Verificati
 	run.FinishedAt = &now
 	_ = s.store.UpdateVerificationRun(ctx, run)
 	_ = s.store.UpdateVerificationSuiteStatus(ctx, suite.WorkspaceID, suite.ID, "failed", "")
+}
+
+// An empty selection explicitly follows the Agent default instead of retaining
+// a previous session override. The runtime validates model availability.
+func verificationModel(requested *string) (string, error) {
+	model := strings.TrimSpace(value(requested))
+	if len(model) > 256 || strings.ContainsAny(model, "\r\n\x00") {
+		return "", errors.New("Invalid model name")
+	}
+	return model, nil
 }

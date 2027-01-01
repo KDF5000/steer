@@ -44,6 +44,9 @@ func TestVerificationPreparationContinuesDurablyInSameConversation(t *testing.T)
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				t.Error(err)
 			}
+			if request.Runtime.Model != "verification-model" {
+				t.Errorf("Relay got model %q", request.Runtime.Model)
+			}
 			dispatched++
 			writeJSON(w, http.StatusAccepted, map[string]any{"id": uuid.NewString(), "status": "succeeded"})
 		case r.URL.Path == "/v1/nodes":
@@ -58,7 +61,7 @@ func TestVerificationPreparationContinuesDurablyInSameConversation(t *testing.T)
 	}))
 	defer fake.Close()
 	s := New(st, fake.URL, "", fake.URL, wid, nil)
-	suite, err := st.CreateVerificationSuite(ctx, store.VerificationSuite{WorkspaceID: wid, Name: "verify", AgentID: agent.ID, ProfileJSON: jsonRaw(`{}`), Status: "running", LastVerifiedCommit: "base"})
+	suite, err := st.CreateVerificationSuite(ctx, store.VerificationSuite{WorkspaceID: wid, Name: "verify", AgentID: agent.ID, Model: "verification-model", ProfileJSON: jsonRaw(`{}`), Status: "running", LastVerifiedCommit: "base"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +72,10 @@ func TestVerificationPreparationContinuesDurablyInSameConversation(t *testing.T)
 	run, err = s.dispatchVerificationRun(ctx, suite, run, triggerVerificationRunPayload{Stage: "auto"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	persistedConfig, err := st.GetVerificationSuite(ctx, wid, suite.ID)
+	if err != nil || persistedConfig.Model != "verification-model" {
+		t.Fatalf("model not persisted: %+v %v", persistedConfig, err)
 	}
 	originalSession := run.SessionID
 	report := verificationReport{SchemaVersion: verificationReportSchema, RunID: run.ID, Status: "error", ErrorMessage: "missing generated tests",
@@ -102,4 +109,33 @@ func TestVerificationPreparationContinuesDurablyInSameConversation(t *testing.T)
 	if err != nil || persistedSuite.Status != "running" || persistedSuite.LastVerifiedCommit != "base" {
 		t.Fatalf("preparation promoted cursor or froze suite: %+v %v", persistedSuite, err)
 	}
+	// Omitted model preserves configuration; empty model returns to the default.
+	// Changing the Agent must not carry a previous Agent's selection.
+	other, err := st.CreateAgent(ctx, wid, store.Agent{Name: "Other", RuntimeProvider: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		payload, want string
+		status        int
+	}{
+		{`{"name":"renamed"}`, "verification-model", http.StatusOK},
+		{`{"model":""}`, "", http.StatusOK},
+		{`{"model":"verification-model"}`, "verification-model", http.StatusOK},
+		{`{"agentId":"` + other.ID + `"}`, "", http.StatusOK},
+		{`{"model":"bad\nmodel"}`, "", http.StatusBadRequest},
+	} {
+		req := httptest.NewRequest(http.MethodPut, "/", strings.NewReader(tc.payload))
+		req.SetPathValue("id", suite.ID)
+		rec := httptest.NewRecorder()
+		s.updateVerificationSuite(rec, req)
+		if rec.Code != tc.status {
+			t.Fatalf("update %s: %d %s", tc.payload, rec.Code, rec.Body.String())
+		}
+		got, err := st.GetVerificationSuite(ctx, wid, suite.ID)
+		if err != nil || got.Model != tc.want {
+			t.Fatalf("update %s model=%q err=%v", tc.payload, got.Model, err)
+		}
+	}
+
 }

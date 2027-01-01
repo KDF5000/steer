@@ -28,6 +28,7 @@ type VerificationSuite struct {
 	Name                string             `json:"name"`
 	Description         string             `json:"description"`
 	AgentID             string             `json:"agentId"`
+	Model               string             `json:"model"`
 	SkillIDs            []string           `json:"skillIds"`
 	ProjectID           string             `json:"projectId"`
 	TargetRepoURL       string             `json:"targetRepoUrl"`
@@ -91,7 +92,6 @@ type VerificationRun struct {
 	CreatedAt       time.Time  `json:"createdAt"`
 }
 
-
 func normalizeJSONObject(raw json.RawMessage) []byte {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" || !json.Valid([]byte(trimmed)) {
@@ -103,7 +103,7 @@ func normalizeJSONObject(raw json.RawMessage) []byte {
 const verificationSuiteColumns = `id, workspace_id, name, description, agent_id, skill_ids, project_id,
        target_repo_url, target_branch, verification_repo_url, profile_json, slots_json,
        schedule_cron, enabled, auto_triage_on_fail, created_by, last_cron_slot,
-       last_verified_commit, status, created_at, updated_at`
+       last_verified_commit, status, created_at, updated_at, model`
 
 const verificationRunColumns = `id, suite_id, workspace_id, stage, trigger_source, triggered_by, status,
        with_chaos, dry_run, soak_sec, commit_from, commit_to,
@@ -193,13 +193,13 @@ func (s *Store) CreateVerificationSuite(ctx context.Context, suite VerificationS
 		INSERT INTO verification_suites (
 			id, workspace_id, name, description, agent_id, skill_ids, project_id,
 			target_repo_url, target_branch, verification_repo_url, profile_json, slots_json,
-			schedule_cron, enabled, auto_triage_on_fail, created_by, last_verified_commit, status
+			schedule_cron, enabled, auto_triage_on_fail, created_by, last_verified_commit, status, model
 		)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
 		RETURNING `+verificationSuiteColumns,
 		suite.ID, suite.WorkspaceID, suite.Name, suite.Description, suite.AgentID, skillBytes, suite.ProjectID,
 		suite.TargetRepoURL, suite.TargetBranch, suite.VerificationRepoURL, normalizeJSONObject(suite.ProfileJSON), slotsBytes,
-		suite.ScheduleCron, suite.Enabled, suite.AutoTriageOnFail, suite.CreatedBy, suite.LastVerifiedCommit, suite.Status)
+		suite.ScheduleCron, suite.Enabled, suite.AutoTriageOnFail, suite.CreatedBy, suite.LastVerifiedCommit, suite.Status, suite.Model)
 	return scanVerificationSuite(row)
 }
 
@@ -232,12 +232,13 @@ func (s *Store) UpdateVerificationSuite(ctx context.Context, suite VerificationS
 		    auto_triage_on_fail = $15,
 		    last_verified_commit = $16,
 		    status = $17,
+		    model = $18,
 		    updated_at = NOW()
 		WHERE workspace_id = $1 AND id = $2
 		RETURNING `+verificationSuiteColumns,
 		suite.WorkspaceID, suite.ID, suite.Name, suite.Description, suite.AgentID, skillBytes, suite.ProjectID,
 		suite.TargetRepoURL, suite.TargetBranch, suite.VerificationRepoURL, normalizeJSONObject(suite.ProfileJSON), slotsBytes,
-		suite.ScheduleCron, suite.Enabled, suite.AutoTriageOnFail, suite.LastVerifiedCommit, suite.Status)
+		suite.ScheduleCron, suite.Enabled, suite.AutoTriageOnFail, suite.LastVerifiedCommit, suite.Status, suite.Model)
 	item, err := scanVerificationSuite(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return VerificationSuite{}, ErrNotFound
@@ -460,7 +461,7 @@ func scanVerificationSuite(sc verificationScanner) (VerificationSuite, error) {
 		&item.ID, &item.WorkspaceID, &item.Name, &item.Description, &item.AgentID, &skillRaw, &item.ProjectID,
 		&item.TargetRepoURL, &item.TargetBranch, &item.VerificationRepoURL, &profileRaw, &slotsRaw,
 		&item.ScheduleCron, &item.Enabled, &item.AutoTriageOnFail, &item.CreatedBy, &item.LastCronSlot,
-		&item.LastVerifiedCommit, &item.Status, &item.CreatedAt, &item.UpdatedAt,
+		&item.LastVerifiedCommit, &item.Status, &item.CreatedAt, &item.UpdatedAt, &item.Model,
 	)
 	if err != nil {
 		return VerificationSuite{}, err

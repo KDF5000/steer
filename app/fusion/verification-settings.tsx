@@ -21,6 +21,7 @@ import type {
   VerificationSuiteRecord,
 } from '@/lib/steer-client';
 import { cn } from '@/lib/utils';
+import type { RelayRuntime } from '@/lib/domain';
 import { verificationSectionPadding } from './verification-ui';
 import { VerificationCapabilities } from './verification-protocol';
 import {
@@ -32,6 +33,7 @@ export type VerificationResources = {
   agents: AgentRecord[];
   projects: ProjectRecord[];
   skills: SkillRecord[];
+  runtimes: RelayRuntime[];
 };
 
 export const verificationSelect =
@@ -83,6 +85,7 @@ export function VerificationSettings({
     name: suite?.name ?? '',
     description: suite?.description ?? '',
     agentId: suite?.agentId ?? '',
+    model: suite?.model ?? '',
     projectId: suite?.projectId ?? '',
     targetRepoUrl: suite?.targetRepoUrl ?? '',
     targetBranch: suite?.targetBranch || 'main',
@@ -115,6 +118,24 @@ export function VerificationSettings({
     );
   }
   const agents = resources?.agents ?? [];
+  const selectedAgent = agents.find((agent) => agent.id === draft.agentId);
+  const modelSelectionDisabled = !selectedAgent || !!selectedAgent.shared;
+  const agentRuntimes = (resources?.runtimes ?? []).filter(
+    (runtime) =>
+      runtime.provider === selectedAgent?.runtimeProvider &&
+      (!selectedAgent.runtimeId || runtime.id === selectedAgent.runtimeId),
+  );
+  const models = [
+    ...new Set(
+      agentRuntimes
+        .flatMap((runtime) => [
+          ...(runtime.models ?? []),
+          ...(runtime.model_catalog ?? []).map((model) => model.id),
+          ...(runtime.default_model ? [runtime.default_model] : []),
+        ])
+        .concat(selectedAgent?.model ? [selectedAgent.model] : []),
+    ),
+  ];
   const projects = resources?.projects ?? [];
   const skills = resources?.skills ?? [];
   const existingAgentMissing =
@@ -187,6 +208,7 @@ export function VerificationSettings({
         name: draft.name.trim(),
         description: draft.description.trim(),
         agentId: draft.agentId,
+        model: selectedAgent?.shared ? '' : draft.model,
         projectId: draft.projectId,
         targetRepoUrl: draft.targetRepoUrl.trim(),
         targetBranch: draft.targetBranch.trim() || 'main',
@@ -244,7 +266,14 @@ export function VerificationSettings({
                   className={verificationSelect}
                   required
                   value={draft.agentId}
-                  onChange={(event) => update('agentId', event.target.value)}
+                  onChange={(event) => {
+                    setDraft((previous) => ({
+                      ...previous,
+                      agentId: event.target.value,
+                      model: '',
+                    }));
+                    setFeedback(null);
+                  }}
                 >
                   <option value="" disabled>
                     {!resources && !resourcesError
@@ -267,6 +296,45 @@ export function VerificationSettings({
                     </option>
                   ))}
                 </select>
+              </VerificationField>
+              <VerificationField
+                label="执行模型"
+                htmlFor={fieldId('model')}
+                hint={
+                  selectedAgent?.shared
+                    ? '共享智能体使用其默认模型。'
+                    : '用于验证、失败排障和长稳恢复。切换 Agent 后重置为默认模型。'
+                }
+              >
+                <select
+                  id={fieldId('model')}
+                  className={verificationSelect}
+                  value={modelSelectionDisabled ? '' : draft.model}
+                  disabled={modelSelectionDisabled}
+                  onChange={(event) => update('model', event.target.value)}
+                >
+                  <option value="">
+                    跟随 Agent 默认模型
+                    {selectedAgent?.model ? ` · ${selectedAgent.model}` : ''}
+                  </option>
+                  {draft.model && !models.includes(draft.model) && (
+                    <option value={draft.model}>
+                      {draft.model} · 当前节点未上报
+                    </option>
+                  )}
+                  {models.map((model) => (
+                    <option key={model} value={model}>
+                      {model}
+                    </option>
+                  ))}
+                </select>
+                {selectedAgent &&
+                  !selectedAgent.shared &&
+                  agentRuntimes.length === 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      暂未获取执行节点的模型列表，可刷新工作区资源后重试。
+                    </p>
+                  )}
               </VerificationField>
             </div>
             {resourcesError && (

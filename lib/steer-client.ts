@@ -1739,6 +1739,7 @@ export interface VerificationSlotRecord {
 }
 
 export interface VerificationSuiteRecord {
+  model: string;
   id: string;
   workspaceId: string;
   name: string;
@@ -1762,6 +1763,7 @@ export interface VerificationSuiteRecord {
 }
 
 export interface VerificationSuiteInput {
+  model?: string;
   name: string;
   description?: string;
   agentId?: string;

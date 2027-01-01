@@ -208,7 +208,7 @@ func (s *Server) dispatchVerificationMonitorRecovery(ctx context.Context, suite 
 		return r, fmt.Errorf("recovery context exceeds dispatch budget")
 	}
 	meta, _ := json.Marshal(map[string]string{"source": "verification", "kind": "monitor_recovery", "suiteId": suite.ID, "recoveryId": r.ID, "cohortId": r.CohortID})
-	result, _, err := s.submitConversationTask(ctx, suite.WorkspaceID, chatRequest{AgentID: suite.AgentID, SkillIDs: suite.SkillIDs, ProjectID: optionalTrimmed(suite.ProjectID), Prompt: prompt + credential, Metadata: meta, IdempotencyKey: "verification-monitor-recovery:" + r.ID}, nil, "verification")
+	result, _, err := s.submitConversationTask(ctx, suite.WorkspaceID, chatRequest{AgentID: suite.AgentID, Model: &suite.Model, SkillIDs: suite.SkillIDs, ProjectID: optionalTrimmed(suite.ProjectID), Prompt: prompt + credential, Metadata: meta, IdempotencyKey: "verification-monitor-recovery:" + r.ID}, nil, "verification")
 	if err != nil {
 		return r, fmt.Errorf("dispatch persistent recovery: %w", err)
 	}
